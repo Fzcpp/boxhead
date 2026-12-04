@@ -108,7 +108,7 @@ localStorage 键：`bh_settings_v1`（设置）、`bh_lobby_v1`（大厅配置�
 - UZI 伤害、轨道枪部分数值仍需确认
 - 恶魔攻击间隔是近似值
 - 充能包参与火球碰撞、Object collision / Friendly Fire 的精确范围
-- 音效未接入（手雷弹跳/爆炸也暂时无声）
+- 原作没有注册任何 music 类型样本，音效页的“音乐”滑块目前只控制预留总线
 
 ## 资源与 Git
 

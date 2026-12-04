@@ -200,7 +200,7 @@
     BH.$$('#set-tabs button').forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-tab') === tab); });
     body.innerHTML = '';
     if (tab === 'audio') {
-      body.appendChild(BH.el('div', 'tab-note', '当前版本尚未接入音效，这里的音量会在音效上线后生效。'));
+      body.appendChild(BH.el('div', 'tab-note', '音效取自原作 SWF。浏览器要求先点击或按键才会开始播放；音量调整即时生效。'));
     }
     SETTINGS.filter(function (s) { return s.tab === tab; }).forEach(function (s) {
       var row = BH.el('div', 'set-row');

@@ -6,6 +6,7 @@ let glow: THREE.Texture | null = null;
 let blob: THREE.Texture | null = null;
 let backdrop: THREE.Texture | null = null;
 let scorch: THREE.Texture | null = null;
+let wallMark: THREE.Texture | null = null;
 
 function canvasTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => void): THREE.Texture {
   const canvas = document.createElement('canvas');
@@ -60,6 +61,40 @@ export function getScorchTexture(): THREE.Texture {
     });
   }
   return scorch;
+}
+
+/** Small dark impact/crack decal for wall hits (original `Effect.WallMark`). */
+export function getWallMarkTexture(): THREE.Texture {
+  if (!wallMark) {
+    wallMark = canvasTexture((ctx, s) => {
+      const c = s / 2;
+      const g = ctx.createRadialGradient(c, c, 0, c, c, c * 0.52);
+      g.addColorStop(0, 'rgba(9,7,5,0.95)');
+      g.addColorStop(0.38, 'rgba(20,15,11,0.8)');
+      g.addColorStop(0.72, 'rgba(30,22,16,0.32)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+      // Radiating cracks.
+      ctx.strokeStyle = 'rgba(14,10,7,0.8)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
+        const len = c * (0.3 + Math.random() * 0.26);
+        ctx.beginPath();
+        ctx.moveTo(c + Math.cos(a) * 3, c + Math.sin(a) * 3);
+        ctx.lineTo(c + Math.cos(a) * len, c + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      // Pale chipped rim.
+      ctx.strokeStyle = 'rgba(205,195,175,0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(c, c, c * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+  }
+  return wallMark;
 }
 
 /** Dark radial backdrop; replaces the pure-black void behind the level. */

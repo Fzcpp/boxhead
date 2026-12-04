@@ -43,9 +43,13 @@ const BACKGROUND = 0x101520;
 // score pops all raycast/project through this camera, so a single consistent
 // position + lookAt update keeps aiming in sync with what is on screen.
 const CAM_LOOK_Y = 0.3;
-const CAM_OFFSET_Y = 8.9;
-const CAM_OFFSET_Z = 7.6;
+const CAM_OFFSET_Y = 7.2;
+const CAM_OFFSET_Z = 6.1;
 const CAM_DISTANCE = Math.hypot(CAM_OFFSET_Y, CAM_OFFSET_Z);
+// The original SWF stage was 640x480. Gameplay renders into a fixed 4:3
+// logical viewport, letterboxed inside the window, so resizing never changes
+// how much of the room the player can see. Menus still fill the whole window.
+const GAME_ASPECT = 4 / 3;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.domElement.id = 'stage';
@@ -153,6 +157,26 @@ let capLocked = false;
 let beforeDowngrade = 0;
 let checksSinceDowngrade = 99;
 
+/** CSS-pixel rect of the canvas: full window in menus, centred 4:3 in game. */
+function gameViewport() {
+  if (!session) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  let w = innerWidth, h = w / GAME_ASPECT;
+  if (h > innerHeight) { h = innerHeight; w = h * GAME_ASPECT; }
+  return { x: (innerWidth - w) / 2, y: (innerHeight - h) / 2, w, h };
+}
+
+function layout() {
+  const v = gameViewport();
+  const canvas = renderer.domElement;
+  canvas.style.left = v.x + 'px';
+  canvas.style.top = v.y + 'px';
+  renderer.setSize(v.w, v.h);
+  composer.setSize(v.w, v.h);
+  // The HUD is pinned to the same rect so it never sits on the black bars.
+  root.style.setProperty('--game-x', v.x + 'px');
+  root.style.setProperty('--game-y', v.y + 'px');
+}
+
 function applySettings() {
   const s = readSettings();
   const auto = s.autoQuality !== false;
@@ -160,9 +184,8 @@ function applySettings() {
   const q = QUALITY[auto ? tier : 0];
   const ratio = Math.min(devicePixelRatio, 2) * (s.renderScale ?? 1) * (auto ? q.scale : 1);
   renderer.setPixelRatio(ratio);
-  renderer.setSize(innerWidth, innerHeight);
   composer.setPixelRatio(ratio);
-  composer.setSize(innerWidth, innerHeight);
+  layout();
   if (session) session.game.setGlow(s.bloom !== false && (auto ? q.glow : true));
   window.dispatchEvent(new CustomEvent('bh:quality', {
     detail: { tier: auto ? tier : 0, target, fps: Math.round(1000 / frameAvg) },
@@ -199,6 +222,7 @@ function stop() {
   session.sun.shadow.dispose();
   session = null;
   shadowBaked = false;
+  layout();
   (window as any).__game = null;
   history.replaceState(null, '', location.pathname);
   ensureStage();
@@ -223,7 +247,7 @@ async function start(config: LaunchConfig) {
     scene.background = getBackdropTexture();
     scene.fog = new THREE.Fog(0x0a0d13, 32, 80);
     scene.environment = envMap;
-    const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(46, GAME_ASPECT, 0.1, 100);
     camera.position.set(0, CAM_LOOK_Y + CAM_OFFSET_Y, CAM_OFFSET_Z);
     camera.lookAt(0, CAM_LOOK_Y, 0);
     const sun = addLights(scene, 0xc8d8ff, 0x4a3b2f, 0.7, 3.0, true);
@@ -268,9 +292,9 @@ const clock = new THREE.Clock();
 // Zoom is slower on purpose: a fast zoom on two sprinting players pumps badly.
 const CAM_FOLLOW_RATE = 6.5;
 const CAM_ZOOM_RATE = 3.5;
-const CAM_MAX_ZOOM = 3;
-// Keep the players inside the middle ~72% of the view before zooming out.
-const CAM_FRAME_PAD = 0.72;
+const CAM_MAX_ZOOM = 4;
+// Keep the players inside the middle ~82% of the view before zooming out.
+const CAM_FRAME_PAD = 0.82;
 const camWanted = new THREE.Vector3();
 
 function updateCamera(s: Session, dt: number, snap = false) {
@@ -294,22 +318,26 @@ function updateCamera(s: Session, dt: number, snap = false) {
     THREE.MathUtils.clamp((minZ + maxZ) / 2, -size.h / 2, size.h / 2),
   );
 
-  // Ground footprint of the tilted view at the current FOV/aspect. Solving it
-  // from the projection keeps the framing correct on narrow windows too.
+  // Exact perspective fit. A tilted camera sees a trapezoidal patch of floor,
+  // so a plain distance ratio lets the player on the near side slip off screen.
+  // Solve the zoom that keeps every player inside the framed middle portion.
   const halfFov = THREE.MathUtils.degToRad(s.camera.fov / 2);
   const tanV = Math.tan(halfFov);
   const tanH = tanV * s.camera.aspect;
-  const theta = Math.atan2(CAM_OFFSET_Y, CAM_OFFSET_Z);
-  const near = Math.max(0.08, theta - halfFov);
-  const far = Math.min(Math.PI / 2 - 0.05, theta + halfFov);
-  const groundV = Math.sin(theta) * (1 / Math.tan(near) - 1 / Math.tan(far));
-  const spanH = 2 * CAM_DISTANCE * tanH;
-  const spanV = CAM_DISTANCE * groundV;
-  const wantedZoom = THREE.MathUtils.clamp(Math.max(
-    1,
-    (maxX - minX) / (spanH * CAM_FRAME_PAD),
-    (maxZ - minZ) / (spanV * CAM_FRAME_PAD),
-  ), 1, CAM_MAX_ZOOM);
+  const zy = CAM_OFFSET_Y / CAM_DISTANCE;
+  const zz = CAM_OFFSET_Z / CAM_DISTANCE;
+  let wantedZoom = 1;
+  for (const p of players) {
+    if (!p.alive) continue;
+    const dx = p.pos.x - camWanted.x;
+    const dz = p.pos.z - camWanted.z;
+    const eyeZ = dz * zz - CAM_LOOK_Y * zy; // distance along the view axis
+    const camY = -CAM_LOOK_Y * zz - dz * zy;
+    wantedZoom = Math.max(wantedZoom,
+      (Math.abs(dx) / (CAM_FRAME_PAD * tanH) + eyeZ) / CAM_DISTANCE,
+      (Math.abs(camY) / (CAM_FRAME_PAD * tanV) + eyeZ) / CAM_DISTANCE);
+  }
+  wantedZoom = THREE.MathUtils.clamp(wantedZoom, 1, CAM_MAX_ZOOM);
 
   if (snap) {
     s.focus.copy(camWanted);
@@ -388,15 +416,10 @@ function frame() {
 }
 
 addEventListener('resize', () => {
-  const aspect = innerWidth / innerHeight;
-  menuCamera.aspect = aspect;
+  menuCamera.aspect = innerWidth / innerHeight;
   menuCamera.updateProjectionMatrix();
-  if (session) {
-    session.camera.aspect = aspect;
-    session.camera.updateProjectionMatrix();
-  }
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
+  // The gameplay camera keeps its fixed 4:3 aspect; only the letterbox changes.
+  layout();
 });
 
 // ---------------------------------------------------------------- boot

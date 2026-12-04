@@ -28,7 +28,7 @@
     combo: $('#h-combo'), multWrap: $('#h-mult-wrap'), mult: $('#h-mult'), multBar: $('#h-mult-bar'), next: $('#h-next'),
     dm: $('#h-dm'), f1: $('#h-f1'), f2: $('#h-f2'), goalBox: $('#h-goal-box'), goal: $('#h-goal'),
     toasts: $('#h-toasts'), wave: $('#h-wave'), zombies: $('#h-zombies'),
-    slots: $('#h-slots'), banner: $('#h-banner'), hints: $('#h-hints'), ally: $('#h-ally'), fps: $('#h-fps'),
+    hud: $('#hud'), slots: $('#h-slots'), banner: $('#h-banner'), hints: $('#h-hints'), ally: $('#h-ally'), fps: $('#h-fps'),
     vignette: $('#vignette'), vignetteLow: $('#vignette-low'), pops: $('#pops'), cross: $('#crosshair'),
     pause: $('#pause'), pauseKicker: $('#pause-kicker'), results: $('#results'),
     p: {
@@ -116,10 +116,11 @@
     var show = !!pos && !pos.onScreen;
     set('ally', show, function (v) { el.ally.hidden = !v; });
     if (!show) return;
-    // 夹到屏幕边缘，箭头指向队友所在方向。
-    var cx = innerWidth / 2, cy = innerHeight / 2;
-    var dx = pos.x - cx, dy = pos.y - cy;
-    var mx = cx - innerWidth * 0.05, my = cy - innerHeight * 0.08;
+    // 夹到游戏画幅边缘（HUD 已贴到 4:3 画布），箭头指向队友所在方向。
+    var host = el.hud.getBoundingClientRect();
+    var cx = host.width / 2, cy = host.height / 2;
+    var dx = pos.x - host.left - cx, dy = pos.y - host.top - cy;
+    var mx = cx * 0.9, my = cy * 0.84;
     var k = Math.min(mx / Math.max(1e-3, Math.abs(dx)), my / Math.max(1e-3, Math.abs(dy)));
     el.ally.style.transform = 'translate3d(' + (cx + dx * k).toFixed(0) + 'px,' + (cy + dy * k).toFixed(0) + 'px,0)';
     el.ally.style.setProperty('--a', (Math.atan2(dx, -dy) * 180 / Math.PI).toFixed(0) + 'deg');
@@ -225,6 +226,7 @@
       case 'hit': hitMarker(e.kill); break;
       case 'wave': banner('', '尸潮升级', '等级 ' + e.level); break;
       case 'pause': setPause(e.paused); break;
+      case 'sound': if (BH.audio) BH.audio.play(e.id, e); break;
       case 'gameover': {
         var my = token;
         clearTimeout(resultsTimer);

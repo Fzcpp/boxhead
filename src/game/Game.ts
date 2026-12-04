@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CharacterRig, type JointsConfig } from './CharacterRig';
-import { getBlobTexture, getGlowTexture, getScorchTexture } from './textures';
+import { getBlobTexture, getGlowTexture, getScorchTexture, getWallMarkTexture } from './textures';
 import { buildLevelGeometry } from './levelGeometry';
 
 export type GameMode = 'single' | 'coop' | 'dm';
@@ -78,7 +78,9 @@ export type UiEvent =
   | { type: 'hit'; kill: boolean }
   | { type: 'wave'; level: number }
   | { type: 'gameover'; win: boolean; winner: number | null }
-  | { type: 'pause'; paused: boolean };
+  | { type: 'pause'; paused: boolean }
+  /** 原作 CSound 的音效触发；ui/audio.js 订阅后播放对应采样。 */
+  | { type: 'sound'; id: string; volume?: number; delay?: number; rate?: number };
 
 export interface HudWeapon {
   id: string; name: string; short: string;
@@ -186,7 +188,6 @@ const CELLS_PER_SECOND = CELL_METERS * LOGIC_FPS;
 const GRENADE_GRAVITY = 0.06 * CELL_METERS * LOGIC_FPS * LOGIC_FPS;
 const BOUNCE_MIN_SPEED = 0.06 * CELLS_PER_SECOND;
 const GRENADE_POWER_MIN = 0.25, GRENADE_POWER_MAX = 0.75;
-const MAX_SCORCH_MARKS = 64;
 
 const WEAPONS: WeaponSpec[] = [
   { id: 'pistol', name: '手枪', damage: 26, cooldown: 8 / LOGIC_FPS, speed: 16, pellets: 1, spread: 0, ammoMax: Infinity, unlockKills: 0, rangeCells: 8 },
@@ -247,7 +248,10 @@ interface Lob {
 }
 
 interface Hazard { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; radius: number; owner: Devil | null; }
-interface Mine { mesh: THREE.Mesh; pos: THREE.Vector3; owner: PlayerState; arm: number; }
+interface Mine {
+  mesh: THREE.Mesh; pos: THREE.Vector3; owner: PlayerState;
+  arm: number; detonate: number;
+}
 interface Barrel { mesh: THREE.Group; pos: THREE.Vector3; hp: number; alive: boolean; }
 interface Pickup {
   mesh: THREE.Mesh; pos: THREE.Vector3; type: 'health' | 'ammo'; cooldown: number;
@@ -299,13 +303,24 @@ export class Game {
   private barrels: Barrel[] = [];
   private pickups: Pickup[] = [];
   private effects: Effect[] = [];
-  private scorchMarks: THREE.Mesh[] = [];
-  private scorchMaterial: THREE.MeshBasicMaterial | null = null;
   private pendingExplosions: Array<{ pos: THREE.Vector3; damage: number; owner: PlayerState | null; delay: number }> = [];
+  /** Persistent wall impact decals, one instanced draw call, round-robin. */
+  private wallMarks: THREE.InstancedMesh | null = null;
+  private wallMarkCursor = 0;
+  private wallMarkCount = 0;
+  private readonly WALL_MARK_MAX = 96;
+  private wallMarkMatrix = new THREE.Matrix4();
+  private wallMarkPos = new THREE.Vector3();
+  private wallMarkQuat = new THREE.Quaternion();
+  private wallMarkScale = new THREE.Vector3();
+  private wallMarkNormal = new THREE.Vector3();
+  private wallMarkAxis = new THREE.Vector3(0, 0, 1);
+  private outerWalls: WallBox[] = [];
 
   private bloodTextures: THREE.Texture[] = [];
   private bloodMaterials: THREE.MeshBasicMaterial[] = [];
   private bloodPoolMaterial: THREE.MeshBasicMaterial | null = null;
+  private bloodScorchMaterial: THREE.MeshBasicMaterial | null = null;
 
   // Blood is stamped into a single floor-sized render target, like the
   // original drawing decals into the floor bitmap. One overlay quad and one
@@ -501,12 +516,13 @@ export class Game {
       });
     }
     const b = 0.12;
-    this.walls.push(
+    this.outerWalls = [
       { minX: -w / 2 - b, maxX: -w / 2, minZ: -h / 2, maxZ: h / 2 },
       { minX: w / 2, maxX: w / 2 + b, minZ: -h / 2, maxZ: h / 2 },
       { minX: -w / 2, maxX: w / 2, minZ: -h / 2 - b, maxZ: -h / 2 },
       { minX: -w / 2, maxX: w / 2, minZ: h / 2, maxZ: h / 2 + b },
-    );
+    ];
+    this.walls.push(...this.outerWalls);
 
     this.buildNavGrid();
     const levelNo = this.level.id.match(/_(\d+)$/)?.[1] ?? '01';
@@ -521,6 +537,7 @@ export class Game {
     });
     this.enhanceMaterials(levelGroup, 0.35);
     this.scene.add(levelGroup);
+    this.createWallMarks();
 
     // Baked vertex AO on a subdivided static floor. Zero per-frame cost and
     // more stable than screen-space AO, which shimmers as the camera moves.
@@ -617,6 +634,10 @@ export class Game {
     this.emit({ type: 'toast', kind, text });
   }
 
+  private sound(id: string, opts: { volume?: number; delay?: number; rate?: number } = {}) {
+    this.emit({ type: 'sound', id, ...opts });
+  }
+
   setPaused(paused: boolean) {
     if (this.gameOver || this.paused === paused) return;
     this.paused = paused;
@@ -636,10 +657,15 @@ export class Game {
     this.bloodRT = null;
     this.bloodTextures.forEach(t => t.dispose());
     this.bloodTextures = [];
-    for (const m of this.scorchMarks) m.geometry.dispose();
-    this.scorchMarks = [];
-    this.scorchMaterial?.dispose();
-    this.scorchMaterial = null;
+    this.bloodMaterials.forEach(m => m.dispose());
+    this.bloodMaterials = [];
+    this.bloodPoolMaterial?.dispose();
+    this.bloodScorchMaterial?.dispose();
+    if (this.wallMarks) {
+      this.wallMarks.geometry.dispose();
+      (this.wallMarks.material as THREE.Material).dispose();
+      this.wallMarks = null;
+    }
   }
 
   private charIdOf(index: number): string {
@@ -751,6 +777,12 @@ export class Game {
     };
   }
 
+  /** NDC to window pixels, including the letterbox offset of the game canvas. */
+  private toScreen(v: THREE.Vector3) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  }
+
   /** Screen position of a player, used for the off-screen ally marker. */
   getPlayerScreen(index: number): { x: number; y: number; onScreen: boolean } | null {
     const p = this.players[index];
@@ -759,7 +791,7 @@ export class Game {
     v.y = 0.3;
     v.project(this.camera);
     const onScreen = v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
-    return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, onScreen };
+    return { ...this.toScreen(v), onScreen };
   }
 
   // ------------------------------------------------------------------ input
@@ -790,7 +822,13 @@ export class Game {
     }, { signal });
     addEventListener('keyup', e => this.keys.delete(e.code), { signal });
     addEventListener('mousemove', e => {
-      this.mouseNdc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      // The canvas is letterboxed to 4:3 in game, so aim coordinates must be
+      // relative to the canvas rect, not the browser window.
+      const r = this.renderer.domElement.getBoundingClientRect();
+      this.mouseNdc.set(
+        THREE.MathUtils.clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1),
+        THREE.MathUtils.clamp(-((e.clientY - r.top) / r.height) * 2 + 1, -1, 1),
+      );
     }, { signal });
     addEventListener('mousedown', e => { if (e.button === 0) this.mouseDown = true; }, { signal });
     addEventListener('mouseup', e => { if (e.button === 0) this.mouseDown = false; }, { signal });
@@ -940,7 +978,11 @@ export class Game {
         if (!spec) continue;
         p.owned.add(id);
         p.ammo[id] = this.ammoMaxOf(p, spec);
-        if (!silent) this.toast('unlock', u.nameZh ?? u.name);
+        if (!silent) {
+          this.toast('unlock', u.nameZh ?? u.name);
+          // 原作 CUpgrades 选升级时播 Click；这里用短促的 Click2 采样。
+          this.sound('click');
+        }
       }
       return;
     }
@@ -982,7 +1024,10 @@ export class Game {
       const spec = WEAPONS.find(w => w.id === target);
       if (spec) for (const p of this.players) if (p.owned.has(target)) p.ammo[target] = this.ammoMaxOf(p, spec);
     }
-    if (!silent) this.toast('upgrade', u.nameZh ?? u.name);
+    if (!silent) {
+      this.toast('upgrade', u.nameZh ?? u.name);
+      this.sound('click');
+    }
   }
 
   private getMultiplierTicks(index: number): number {
@@ -1046,7 +1091,7 @@ export class Game {
     p.y = 0.42;
     p.project(this.camera);
     if (!Number.isFinite(p.x) || p.z < -1 || p.z > 1) return;
-    this.emit({ type: 'score', points, x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight });
+    this.emit({ type: 'score', points, ...this.toScreen(p) });
   }
 
   private dropPickup(at: THREE.Vector3) {
@@ -1364,6 +1409,13 @@ export class Game {
     const w = this.weaponOf(p);
     p.cooldown = w.cooldown * this.modOf(w.id).cd;
     p.rig.trigger(w.kind === 'grenade' ? 'throw' : 'fire');
+    // 原作各武器的 Fire 采样；放置类武器在各自的分支里发声。
+    const fireSfx: Record<string, string> = {
+      pistol: 'pistol', shotgun: 'shotgun', uzi: 'uzi', railgun: 'railgun',
+      rocket: 'rocket_launch', mine: 'mine_place', barrel: 'barrel_place',
+      fakewall: 'barrel_place', chargepack: 'mine_place',
+    };
+    if (fireSfx[w.id]) this.sound(fireSfx[w.id]);
     // Fire from the actual gun muzzle, matching the original
     // GetWeaponPosition() but keeping the tracer visually attached to the gun.
     const origin = new THREE.Vector3();
@@ -1441,6 +1493,7 @@ export class Game {
     let hitTarget: object | null = null;
     let hitPoint = end.clone();
     let hitWall = false;
+    let hitWallBox: WallBox | null = null;
     let hitBarrel: Barrel | null = null;
     let wallDist = range;
 
@@ -1462,6 +1515,7 @@ export class Game {
         wallDist = t * range;
         hitTarget = null;
         hitWall = true;
+        hitWallBox = wall;
         hitBarrel = null;
         hitPoint = origin.clone().addScaledVector(dir, t * range);
       }
@@ -1494,6 +1548,14 @@ export class Game {
       if (hitBarrel.hp <= 0) this.explodeBarrel(hitBarrel, owner);
     }
     if (hitWall || hitTarget || hitBarrel) this.spawnHitEffect(hitPoint, hitBarrel ? 0xffaa33 : 0xff4444);
+    // CThing_Shot_Bullet：打墙随机播 Shot.HitWall.1~3.wav。
+    if (hitWall) {
+      this.sound('wall' + (1 + Math.floor(Math.random() * 3)));
+      if (hitWallBox && !this.outerWalls.includes(hitWallBox)) {
+        const n = this.wallFaceNormal(hitWallBox, hitPoint);
+        this.addWallMark(hitPoint, n.nx, n.nz, 0.14 + Math.random() * 0.1);
+      }
+    }
 
     // Original bullet is a short-lived tracer, not a travelling projectile.
     const geo = new THREE.BufferGeometry().setFromPoints([origin, hitPoint]);
@@ -1515,6 +1577,8 @@ export class Game {
       this.spawnBlood(z.pos, 1, 0.65);
       z.health -= damage;
       z.rig.trigger('hit');
+      // 原作 CThing_Creature_Zombie：Damage/Death 都是四个环境声之一随机。
+      this.sound('ambience' + (1 + Math.floor(Math.random() * 4)));
       this.emit({ type: 'hit', kill: z.health <= 0 });
       if (z.health <= 0) this.killZombie(z, owner);
     } else if (this.devils.includes(target as Devil)) {
@@ -1523,6 +1587,8 @@ export class Game {
       this.spawnBlood(d.pos, 1, 0.8);
       d.health -= damage;
       d.rig.trigger('hit');
+      // 恶魔沿用僵尸的受击采样（见 CThing_Creature_Devil）。
+      this.sound('ambience' + (1 + Math.floor(Math.random() * 4)));
       this.emit({ type: 'hit', kill: d.health <= 0 });
       if (d.health <= 0) this.killDevil(d, owner);
     } else if (this.players.includes(target as PlayerState)) {
@@ -1675,6 +1741,8 @@ export class Game {
     const vel = isGrenade
       ? horizontal.multiplyScalar(power * CELLS_PER_SECOND).setY(0.5 * power * CELLS_PER_SECOND)
       : horizontal.multiplyScalar(w.speed);
+    // CThing_Shot_Rocket 发射时另播 Shot.Rocket.Fire.wav。
+    if (!isGrenade) this.sound('rocket_fire');
     this.lobs.push({
       mesh, vel,
       damage: w.damage * this.modOf(w.id).dmg,
@@ -1715,7 +1783,7 @@ export class Game {
     );
     mesh.position.set(at.x, 0.04, at.z);
     this.scene.add(mesh);
-    this.mines.push({ mesh, pos: new THREE.Vector3(at.x, 0, at.z), owner: p, arm: 0.8 });
+    this.mines.push({ mesh, pos: new THREE.Vector3(at.x, 0, at.z), owner: p, arm: 0.8, detonate: 0 });
   }
 
   private updateBullets(dt: number) {
@@ -1835,6 +1903,7 @@ export class Game {
           l.vel.y = Math.abs(l.vel.y);
           // Below 0.06 cells/frame the original clamps vertical velocity to 0.
           if (l.vel.y <= BOUNCE_MIN_SPEED) l.vel.y = 0;
+          this.sound('grenade_bounce');
         }
         // Original `ScaleN(0.5)` damps the whole 3D delta, including height.
         l.vel.multiplyScalar(0.5);
@@ -1889,6 +1958,7 @@ export class Game {
     }
     l.vel.x *= 0.25;
     l.vel.z *= 0.25;
+    this.sound('grenade_bounce');
   }
 
   private lobHitTarget(l: Lob): boolean {
@@ -1916,11 +1986,31 @@ export class Game {
       const m = this.mines[i];
       m.arm -= dt;
       if (m.arm > 0) continue;
-      let trigger = false;
-      for (const z of this.zombies) if (!z.dead && this.horizontalDist(z.pos, m.pos) < 0.8) trigger = true;
-      for (const d of this.devils) if (!d.dead && this.horizontalDist(d.pos, m.pos) < 0.9) trigger = true;
-      for (const p of this.players) if (p.alive && this.horizontalDist(p.pos, m.pos) < 0.5) trigger = true;
-      if (trigger) {
+
+      let boom = false;
+      if (m.detonate > 0) {
+        // Original contact starts a `mFPS * 2` (2s) countdown before the blast.
+        m.detonate -= dt;
+        m.mesh.scale.setScalar(1 + 0.12 * Math.sin(m.detonate * 30));
+        boom = m.detonate <= 0;
+      } else {
+        let trigger = false;
+        for (const z of this.zombies) if (!z.dead && this.horizontalDist(z.pos, m.pos) < 0.8) trigger = true;
+        for (const d of this.devils) if (!d.dead && this.horizontalDist(d.pos, m.pos) < 0.9) trigger = true;
+        // Mines are enemy-only: the planter and teammates can walk over them
+        // safely. In deathmatch the other player counts as an enemy.
+        if (this.mode === 'dm') {
+          for (const p of this.players) {
+            if (p.alive && p !== m.owner && this.horizontalDist(p.pos, m.pos) < 0.5) trigger = true;
+          }
+        }
+        if (trigger) {
+          // Original plays Object.Mine.Detonate.wav on contact, then waits 2s.
+          this.sound('mine_detonate');
+          m.detonate = 2;
+        }
+      }
+      if (boom) {
         this.explode(m.pos, WEAPONS.find(w => w.id === 'mine')!.damage * this.modOf('mine').dmg, m.owner, 'mine');
         this.scene.remove(m.mesh);
         m.mesh.geometry.dispose();
@@ -1934,6 +2024,7 @@ export class Game {
     // Original: mRange = 2 + max(damage - 100, 0) * 0.005 cells; 1 cell = 0.32 m.
     const mod = modId ? this.modOf(modId) : null;
     const realRadius = (2 + Math.max(damage - 100, 0) * 0.005) * CELL_METERS * (mod?.blast ?? 1);
+    this.sound('explosion');
     this.spawnExplosion(at, 0xff7a1f, 2.0, 0.45);
     this.spawnScorch(at, realRadius);
     this.shake = Math.min(1, this.shake + 0.55);
@@ -2017,6 +2108,9 @@ export class Game {
     z.rig.setState('die');
     this.spawnBloodPool(z.pos);
     this.spawnBlood(z.pos, 6, 0.75);
+    this.sound('ambience' + (1 + Math.floor(Math.random() * 4)));
+    // 原作倒地动画结束时播 Creature.HitFloor.wav。
+    this.sound('hit_floor', { delay: 0.55 });
     this.registerKill(100, z.pos);
   }
 
@@ -2026,6 +2120,8 @@ export class Game {
     d.rig.setState('die');
     this.spawnBloodPool(d.pos);
     this.spawnBlood(d.pos, 8, 0.9);
+    this.sound('ambience' + (1 + Math.floor(Math.random() * 4)));
+    this.sound('hit_floor', { delay: 0.55 });
     this.registerKill(1000, d.pos, true);
   }
 
@@ -2090,6 +2186,7 @@ export class Game {
         if (z.attackCd <= 0) {
           z.attackCd = ZOMBIE_ATTACK_CD;
           z.rig.trigger('attack');
+          this.sound('zombie_attack');
           this.damagePlayer(target, ZOMBIE_DAMAGE, null);
         }
       }
@@ -2256,6 +2353,9 @@ export class Game {
     p.rig.setState('die');
     this.spawnBloodPool(p.pos);
     this.spawnBlood(p.pos, 6, 0.75);
+    // CThing_Creature_Player：Death 用 Scream.1，倒地后再播 HitFloor。
+    this.sound('scream1');
+    this.sound('hit_floor', { delay: 0.55 });
     if (this.mode === 'dm') {
       if (source && source !== p) source.frags++;
       p.respawn = 2.4;
@@ -2391,6 +2491,8 @@ export class Game {
       p.mesh.rotation.y += dt * 1.6;
       const collector = this.players.find(pl => pl.alive && this.horizontalDist(pl.pos, p.mesh.position) < 0.5);
       if (!collector) continue;
+      // CThing_Object_Pickup 拾取时播 Object.Pickup.wav。
+      this.sound('pickup');
       // Original weighting: each missing-ammo weapon gets weight (1 - ammo/max)*0.75 + 0.25;
       // missing health gets weight (1 - hp/max) * totalWeaponWeight.
       const entries: Array<{ kind: 'heal' } | { kind: 'weapon'; w: WeaponSpec }> = [];
@@ -2538,6 +2640,9 @@ export class Game {
     this.bloodTextures = textures.slice(0, 6);
     this.bloodMaterials = this.bloodTextures.map(t => this.makeBloodMaterial(t));
     this.bloodPoolMaterial = this.makeBloodMaterial(textures[6]);
+    // Scorch marks live in the same floor decal texture as blood (original
+    // `Draw_ScorchMark` draws into bmFloor, not separate objects).
+    this.bloodScorchMaterial = this.makeBloodMaterial(getScorchTexture());
   }
 
   private makeBloodMaterial(texture: THREE.Texture) {
@@ -2590,6 +2695,7 @@ export class Game {
 
     const materials = [...this.bloodMaterials];
     if (this.bloodPoolMaterial) materials.push(this.bloodPoolMaterial);
+    if (this.bloodScorchMaterial) materials.push(this.bloodScorchMaterial);
     for (const material of materials) {
       const mesh = new THREE.InstancedMesh(this.bloodStampGeometry, material, 2048);
       mesh.frustumCulled = false;
@@ -2714,27 +2820,76 @@ export class Game {
     this.effects.push({ mesh, glow, life, maxLife: life, grow });
   }
 
-  /** Persistent ground decal, the 3D equivalent of `Draw_ScorchMark`. */
+  /** One InstancedMesh holds every wall impact decal. */
+  private createWallMarks() {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const material = new THREE.MeshBasicMaterial({
+      map: getWallMarkTexture(), transparent: true, alphaTest: 0.02,
+      depthWrite: false, toneMapped: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    const marks = new THREE.InstancedMesh(geometry, material, this.WALL_MARK_MAX);
+    marks.count = 0;
+    marks.frustumCulled = false;
+    marks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(marks);
+    this.wallMarks = marks;
+  }
+
+  private addWallMark(point: THREE.Vector3, nx: number, nz: number, size: number) {
+    if (!this.wallMarks) return;
+    this.wallMarkNormal.set(nx, 0, nz);
+    this.wallMarkQuat.setFromUnitVectors(this.wallMarkAxis, this.wallMarkNormal);
+    this.wallMarkPos.copy(point).addScaledVector(this.wallMarkNormal, 0.004);
+    this.wallMarkScale.set(size, size, 1);
+    this.wallMarkMatrix.compose(this.wallMarkPos, this.wallMarkQuat, this.wallMarkScale);
+    this.wallMarks.setMatrixAt(this.wallMarkCursor, this.wallMarkMatrix);
+    this.wallMarks.instanceMatrix.needsUpdate = true;
+    this.wallMarkCursor = (this.wallMarkCursor + 1) % this.WALL_MARK_MAX;
+    this.wallMarkCount = Math.min(this.wallMarkCount + 1, this.WALL_MARK_MAX);
+    this.wallMarks.count = this.wallMarkCount;
+  }
+
+  private wallFaceNormal(wall: WallBox, point: THREE.Vector3): { nx: number; nz: number } {
+    const distances = [
+      Math.abs(point.x - wall.minX), Math.abs(point.x - wall.maxX),
+      Math.abs(point.z - wall.minZ), Math.abs(point.z - wall.maxZ),
+    ];
+    const m = Math.min(...distances);
+    if (m === distances[0]) return { nx: -1, nz: 0 };
+    if (m === distances[1]) return { nx: 1, nz: 0 };
+    if (m === distances[2]) return { nx: 0, nz: -1 };
+    return { nx: 0, nz: 1 };
+  }
+
+  /** Explosions leave larger marks on the nearest visible wall faces. */
+  private addExplosionWallMarks(at: THREE.Vector3, radius: number) {
+    const hits: Array<{ point: THREE.Vector3; nx: number; nz: number; dist: number }> = [];
+    for (const wall of this.walls) {
+      if (this.outerWalls.includes(wall)) continue;
+      let nx = 0, nz = 0, px = 0, pz = 0;
+      const cx = Math.max(wall.minX, Math.min(at.x, wall.maxX));
+      const cz = Math.max(wall.minZ, Math.min(at.z, wall.maxZ));
+      if (at.x < wall.minX) { nx = -1; px = wall.minX; pz = cz; }
+      else if (at.x > wall.maxX) { nx = 1; px = wall.maxX; pz = cz; }
+      else if (at.z < wall.minZ) { nz = -1; px = cx; pz = wall.minZ; }
+      else if (at.z > wall.maxZ) { nz = 1; px = cx; pz = wall.maxZ; }
+      else continue;
+      const dist = Math.hypot(at.x - px, at.z - pz);
+      if (dist > radius * 1.25) continue;
+      hits.push({ point: new THREE.Vector3(px, 0.3 + Math.random() * 0.45, pz), nx, nz, dist });
+    }
+    hits.sort((a, b) => a.dist - b.dist);
+    for (const hit of hits.slice(0, 3)) {
+      this.addWallMark(hit.point, hit.nx, hit.nz, 0.5 + Math.random() * 0.25);
+    }
+  }
+
+  /** Ground decal drawn into the same floor RT as blood (`Draw_ScorchMark`). */
   private spawnScorch(at: THREE.Vector3, radius: number) {
-    if (!this.scorchMaterial) {
-      this.scorchMaterial = new THREE.MeshBasicMaterial({
-        map: getScorchTexture(), transparent: true, opacity: 0.85,
-        depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-      });
-    }
-    const size = Math.max(0.8, radius * 2.8);
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.scorchMaterial);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = Math.random() * Math.PI * 2;
-    mesh.position.set(at.x, 0.006, at.z);
-    mesh.renderOrder = 2;
-    this.scene.add(mesh);
-    this.scorchMarks.push(mesh);
-    if (this.scorchMarks.length > MAX_SCORCH_MARKS) {
-      const old = this.scorchMarks.shift()!;
-      this.scene.remove(old);
-      old.geometry.dispose();
-    }
+    if (!this.bloodScorchMaterial) return;
+    this.queueBloodStamp(this.bloodScorchMaterial, at, Math.max(0.8, radius * 2.8));
+    this.addExplosionWallMarks(at, radius);
   }
 
   private updatePendingExplosions(dt: number) {
@@ -2902,6 +3057,8 @@ export class Game {
       ? (this.players.find(p => p.frags >= this.fragTarget)?.index
         ?? this.players.slice().sort((a, b) => b.frags - a.frags)[0]?.index ?? null)
       : null;
+    // CScreen_Debrief / CScreen_Debrief_Winner 打开时播 World.End.wav。
+    this.sound('world_end');
     this.emit({ type: 'gameover', win: winner !== null ? true : win, winner });
   }
 }

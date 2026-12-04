@@ -635,7 +635,7 @@ input[type="range"]:focus::-webkit-slider-thumb { background: #fff; box-shadow: 
 
 .hud {
   position: fixed;
-  inset: 0;
+  inset: var(--game-y, 0px) var(--game-x, 0px);
   z-index: 10;
   display: none;
   pointer-events: none;

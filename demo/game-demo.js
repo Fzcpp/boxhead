@@ -24933,6 +24933,7 @@ var glow = null;
 var blob = null;
 var backdrop = null;
 var scorch = null;
+var wallMark = null;
 function canvasTexture(draw) {
   const canvas = document.createElement("canvas");
   const size = 128;
@@ -24981,6 +24982,36 @@ function getScorchTexture() {
     });
   }
   return scorch;
+}
+function getWallMarkTexture() {
+  if (!wallMark) {
+    wallMark = canvasTexture((ctx, s) => {
+      const c = s / 2;
+      const g = ctx.createRadialGradient(c, c, 0, c, c, c * 0.52);
+      g.addColorStop(0, "rgba(9,7,5,0.95)");
+      g.addColorStop(0.38, "rgba(20,15,11,0.8)");
+      g.addColorStop(0.72, "rgba(30,22,16,0.32)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = "rgba(14,10,7,0.8)";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 7; i++) {
+        const a = i / 7 * Math.PI * 2 + Math.random() * 0.5;
+        const len = c * (0.3 + Math.random() * 0.26);
+        ctx.beginPath();
+        ctx.moveTo(c + Math.cos(a) * 3, c + Math.sin(a) * 3);
+        ctx.lineTo(c + Math.cos(a) * len, c + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(205,195,175,0.28)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(c, c, c * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+  }
+  return wallMark;
 }
 function getBackdropTexture() {
   if (!backdrop) {
@@ -25551,7 +25582,6 @@ var GRENADE_GRAVITY = 0.06 * CELL_METERS * LOGIC_FPS * LOGIC_FPS;
 var BOUNCE_MIN_SPEED = 0.06 * CELLS_PER_SECOND;
 var GRENADE_POWER_MIN = 0.25;
 var GRENADE_POWER_MAX = 0.75;
-var MAX_SCORCH_MARKS = 64;
 var WEAPONS = [
   { id: "pistol", name: "\u624B\u67AA", damage: 26, cooldown: 8 / LOGIC_FPS, speed: 16, pellets: 1, spread: 0, ammoMax: Infinity, unlockKills: 0, rangeCells: 8 },
   { id: "shotgun", name: "\u9730\u5F39\u67AA", damage: 51, cooldown: 12 / LOGIC_FPS, speed: 14, pellets: 1, spread: 0, ammoMax: 20, unlockKills: 10, rangeCells: 7 },
@@ -25595,12 +25625,23 @@ var Game = class _Game {
   barrels = [];
   pickups = [];
   effects = [];
-  scorchMarks = [];
-  scorchMaterial = null;
   pendingExplosions = [];
+  /** Persistent wall impact decals, one instanced draw call, round-robin. */
+  wallMarks = null;
+  wallMarkCursor = 0;
+  wallMarkCount = 0;
+  WALL_MARK_MAX = 96;
+  wallMarkMatrix = new Matrix4();
+  wallMarkPos = new Vector3();
+  wallMarkQuat = new Quaternion();
+  wallMarkScale = new Vector3();
+  wallMarkNormal = new Vector3();
+  wallMarkAxis = new Vector3(0, 0, 1);
+  outerWalls = [];
   bloodTextures = [];
   bloodMaterials = [];
   bloodPoolMaterial = null;
+  bloodScorchMaterial = null;
   // Blood is stamped into a single floor-sized render target, like the
   // original drawing decals into the floor bitmap. One overlay quad and one
   // texture handle an unlimited number of persistent splats.
@@ -25796,12 +25837,13 @@ var Game = class _Game {
       });
     }
     const b = 0.12;
-    this.walls.push(
+    this.outerWalls = [
       { minX: -w / 2 - b, maxX: -w / 2, minZ: -h / 2, maxZ: h / 2 },
       { minX: w / 2, maxX: w / 2 + b, minZ: -h / 2, maxZ: h / 2 },
       { minX: -w / 2, maxX: w / 2, minZ: -h / 2 - b, maxZ: -h / 2 },
       { minX: -w / 2, maxX: w / 2, minZ: h / 2, maxZ: h / 2 + b }
-    );
+    ];
+    this.walls.push(...this.outerWalls);
     this.buildNavGrid();
     const levelNo = this.level.id.match(/_(\d+)$/)?.[1] ?? "01";
     const levelGroup = buildLevelGeometry(this.level, false);
@@ -25812,6 +25854,7 @@ var Game = class _Game {
     });
     this.enhanceMaterials(levelGroup, 0.35);
     this.scene.add(levelGroup);
+    this.createWallMarks();
     const floorMesh = levelGroup.getObjectByName("floor");
     if (floorMesh) {
       const segX = Math.max(16, Math.ceil(w * 2));
@@ -25911,6 +25954,9 @@ var Game = class _Game {
   toast(kind, text) {
     this.emit({ type: "toast", kind, text });
   }
+  sound(id, opts = {}) {
+    this.emit({ type: "sound", id, ...opts });
+  }
   setPaused(paused) {
     if (this.gameOver || this.paused === paused) return;
     this.paused = paused;
@@ -25935,10 +25981,15 @@ var Game = class _Game {
     this.bloodRT = null;
     this.bloodTextures.forEach((t) => t.dispose());
     this.bloodTextures = [];
-    for (const m of this.scorchMarks) m.geometry.dispose();
-    this.scorchMarks = [];
-    this.scorchMaterial?.dispose();
-    this.scorchMaterial = null;
+    this.bloodMaterials.forEach((m) => m.dispose());
+    this.bloodMaterials = [];
+    this.bloodPoolMaterial?.dispose();
+    this.bloodScorchMaterial?.dispose();
+    if (this.wallMarks) {
+      this.wallMarks.geometry.dispose();
+      this.wallMarks.material.dispose();
+      this.wallMarks = null;
+    }
   }
   charIdOf(index2) {
     return (index2 === 0 ? this.options.p1 : this.options.p2) || (index2 === 0 ? "swat" : "gijoe");
@@ -26042,6 +26093,11 @@ var Game = class _Game {
       chars: this.players.map((p) => this.charIdOf(p.index))
     };
   }
+  /** NDC to window pixels, including the letterbox offset of the game canvas. */
+  toScreen(v) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  }
   /** Screen position of a player, used for the off-screen ally marker. */
   getPlayerScreen(index2) {
     const p = this.players[index2];
@@ -26050,7 +26106,7 @@ var Game = class _Game {
     v.y = 0.3;
     v.project(this.camera);
     const onScreen = v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
-    return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, onScreen };
+    return { ...this.toScreen(v), onScreen };
   }
   // ------------------------------------------------------------------ input
   bindInput() {
@@ -26076,7 +26132,11 @@ var Game = class _Game {
     }, { signal });
     addEventListener("keyup", (e) => this.keys.delete(e.code), { signal });
     addEventListener("mousemove", (e) => {
-      this.mouseNdc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      const r = this.renderer.domElement.getBoundingClientRect();
+      this.mouseNdc.set(
+        MathUtils.clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1),
+        MathUtils.clamp(-((e.clientY - r.top) / r.height) * 2 + 1, -1, 1)
+      );
     }, { signal });
     addEventListener("mousedown", (e) => {
       if (e.button === 0) this.mouseDown = true;
@@ -26237,7 +26297,10 @@ var Game = class _Game {
         if (!spec) continue;
         p.owned.add(id);
         p.ammo[id] = this.ammoMaxOf(p, spec);
-        if (!silent) this.toast("unlock", u.nameZh ?? u.name);
+        if (!silent) {
+          this.toast("unlock", u.nameZh ?? u.name);
+          this.sound("click");
+        }
       }
       return;
     }
@@ -26305,7 +26368,10 @@ var Game = class _Game {
         for (const p of this.players) if (p.owned.has(target)) p.ammo[target] = this.ammoMaxOf(p, spec);
       }
     }
-    if (!silent) this.toast("upgrade", u.nameZh ?? u.name);
+    if (!silent) {
+      this.toast("upgrade", u.nameZh ?? u.name);
+      this.sound("click");
+    }
   }
   getMultiplierTicks(index2) {
     const i = 100 - (Math.min(index2, 100) - 1);
@@ -26356,7 +26422,7 @@ var Game = class _Game {
     p.y = 0.42;
     p.project(this.camera);
     if (!Number.isFinite(p.x) || p.z < -1 || p.z > 1) return;
-    this.emit({ type: "score", points, x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight });
+    this.emit({ type: "score", points, ...this.toScreen(p) });
   }
   dropPickup(at) {
     const clearance = 0.12;
@@ -26641,6 +26707,18 @@ var Game = class _Game {
     const w = this.weaponOf(p);
     p.cooldown = w.cooldown * this.modOf(w.id).cd;
     p.rig.trigger(w.kind === "grenade" ? "throw" : "fire");
+    const fireSfx = {
+      pistol: "pistol",
+      shotgun: "shotgun",
+      uzi: "uzi",
+      railgun: "railgun",
+      rocket: "rocket_launch",
+      mine: "mine_place",
+      barrel: "barrel_place",
+      fakewall: "barrel_place",
+      chargepack: "mine_place"
+    };
+    if (fireSfx[w.id]) this.sound(fireSfx[w.id]);
     const origin = new Vector3();
     p.rig.getMuzzleWorldPosition(origin);
     if (origin.lengthSq() < 1e-4) origin.copy(p.pos).add(new Vector3(0, 0.2, 0));
@@ -26705,6 +26783,7 @@ var Game = class _Game {
     let hitTarget = null;
     let hitPoint = end.clone();
     let hitWall = false;
+    let hitWallBox = null;
     let hitBarrel = null;
     let wallDist = range;
     const considerCircle = (pos, radius, target) => {
@@ -26724,6 +26803,7 @@ var Game = class _Game {
         wallDist = t * range;
         hitTarget = null;
         hitWall = true;
+        hitWallBox = wall;
         hitBarrel = null;
         hitPoint = origin.clone().addScaledVector(dir, t * range);
       }
@@ -26754,6 +26834,13 @@ var Game = class _Game {
       if (hitBarrel.hp <= 0) this.explodeBarrel(hitBarrel, owner);
     }
     if (hitWall || hitTarget || hitBarrel) this.spawnHitEffect(hitPoint, hitBarrel ? 16755251 : 16729156);
+    if (hitWall) {
+      this.sound("wall" + (1 + Math.floor(Math.random() * 3)));
+      if (hitWallBox && !this.outerWalls.includes(hitWallBox)) {
+        const n = this.wallFaceNormal(hitWallBox, hitPoint);
+        this.addWallMark(hitPoint, n.nx, n.nz, 0.14 + Math.random() * 0.1);
+      }
+    }
     const geo = new BufferGeometry().setFromPoints([origin, hitPoint]);
     const line = new Line(geo, new LineBasicMaterial({
       color: w.id === "railgun" ? new Color(0.35, 0.9, 1.7) : new Color(1.6, 1.2, 0.35),
@@ -26772,6 +26859,7 @@ var Game = class _Game {
       this.spawnBlood(z.pos, 1, 0.65);
       z.health -= damage;
       z.rig.trigger("hit");
+      this.sound("ambience" + (1 + Math.floor(Math.random() * 4)));
       this.emit({ type: "hit", kill: z.health <= 0 });
       if (z.health <= 0) this.killZombie(z, owner);
     } else if (this.devils.includes(target)) {
@@ -26780,6 +26868,7 @@ var Game = class _Game {
       this.spawnBlood(d.pos, 1, 0.8);
       d.health -= damage;
       d.rig.trigger("hit");
+      this.sound("ambience" + (1 + Math.floor(Math.random() * 4)));
       this.emit({ type: "hit", kill: d.health <= 0 });
       if (d.health <= 0) this.killDevil(d, owner);
     } else if (this.players.includes(target)) {
@@ -26905,6 +26994,7 @@ var Game = class _Game {
     this.scene.add(mesh);
     const horizontal = dir.clone().setY(0).normalize();
     const vel = isGrenade ? horizontal.multiplyScalar(power * CELLS_PER_SECOND).setY(0.5 * power * CELLS_PER_SECOND) : horizontal.multiplyScalar(w.speed);
+    if (!isGrenade) this.sound("rocket_fire");
     this.lobs.push({
       mesh,
       vel,
@@ -26948,7 +27038,7 @@ var Game = class _Game {
     );
     mesh.position.set(at.x, 0.04, at.z);
     this.scene.add(mesh);
-    this.mines.push({ mesh, pos: new Vector3(at.x, 0, at.z), owner: p, arm: 0.8 });
+    this.mines.push({ mesh, pos: new Vector3(at.x, 0, at.z), owner: p, arm: 0.8, detonate: 0 });
   }
   updateBullets(dt) {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
@@ -27067,6 +27157,7 @@ var Game = class _Game {
         if (l.vel.y < 0) {
           l.vel.y = Math.abs(l.vel.y);
           if (l.vel.y <= BOUNCE_MIN_SPEED) l.vel.y = 0;
+          this.sound("grenade_bounce");
         }
         l.vel.multiplyScalar(0.5);
       }
@@ -27115,6 +27206,7 @@ var Game = class _Game {
     }
     l.vel.x *= 0.25;
     l.vel.z *= 0.25;
+    this.sound("grenade_bounce");
   }
   lobHitTarget(l) {
     for (const z of this.zombies) if (!z.dead && this.horizontalDist(z.pos, l.mesh.position) < ZOMBIE_RADIUS + 0.15) return true;
@@ -27139,11 +27231,26 @@ var Game = class _Game {
       const m = this.mines[i];
       m.arm -= dt;
       if (m.arm > 0) continue;
-      let trigger = false;
-      for (const z of this.zombies) if (!z.dead && this.horizontalDist(z.pos, m.pos) < 0.8) trigger = true;
-      for (const d of this.devils) if (!d.dead && this.horizontalDist(d.pos, m.pos) < 0.9) trigger = true;
-      for (const p of this.players) if (p.alive && this.horizontalDist(p.pos, m.pos) < 0.5) trigger = true;
-      if (trigger) {
+      let boom = false;
+      if (m.detonate > 0) {
+        m.detonate -= dt;
+        m.mesh.scale.setScalar(1 + 0.12 * Math.sin(m.detonate * 30));
+        boom = m.detonate <= 0;
+      } else {
+        let trigger = false;
+        for (const z of this.zombies) if (!z.dead && this.horizontalDist(z.pos, m.pos) < 0.8) trigger = true;
+        for (const d of this.devils) if (!d.dead && this.horizontalDist(d.pos, m.pos) < 0.9) trigger = true;
+        if (this.mode === "dm") {
+          for (const p of this.players) {
+            if (p.alive && p !== m.owner && this.horizontalDist(p.pos, m.pos) < 0.5) trigger = true;
+          }
+        }
+        if (trigger) {
+          this.sound("mine_detonate");
+          m.detonate = 2;
+        }
+      }
+      if (boom) {
         this.explode(m.pos, WEAPONS.find((w) => w.id === "mine").damage * this.modOf("mine").dmg, m.owner, "mine");
         this.scene.remove(m.mesh);
         m.mesh.geometry.dispose();
@@ -27155,6 +27262,7 @@ var Game = class _Game {
   explode(at, damage, owner, modId) {
     const mod = modId ? this.modOf(modId) : null;
     const realRadius = (2 + Math.max(damage - 100, 0) * 5e-3) * CELL_METERS * (mod?.blast ?? 1);
+    this.sound("explosion");
     this.spawnExplosion(at, 16742943, 2, 0.45);
     this.spawnScorch(at, realRadius);
     this.shake = Math.min(1, this.shake + 0.55);
@@ -27232,6 +27340,8 @@ var Game = class _Game {
     z.rig.setState("die");
     this.spawnBloodPool(z.pos);
     this.spawnBlood(z.pos, 6, 0.75);
+    this.sound("ambience" + (1 + Math.floor(Math.random() * 4)));
+    this.sound("hit_floor", { delay: 0.55 });
     this.registerKill(100, z.pos);
   }
   killDevil(d, owner) {
@@ -27240,6 +27350,8 @@ var Game = class _Game {
     d.rig.setState("die");
     this.spawnBloodPool(d.pos);
     this.spawnBlood(d.pos, 8, 0.9);
+    this.sound("ambience" + (1 + Math.floor(Math.random() * 4)));
+    this.sound("hit_floor", { delay: 0.55 });
     this.registerKill(1e3, d.pos, true);
   }
   nearestPlayer(from) {
@@ -27308,6 +27420,7 @@ var Game = class _Game {
         if (z.attackCd <= 0) {
           z.attackCd = ZOMBIE_ATTACK_CD;
           z.rig.trigger("attack");
+          this.sound("zombie_attack");
           this.damagePlayer(target, ZOMBIE_DAMAGE, null);
         }
       }
@@ -27484,6 +27597,8 @@ var Game = class _Game {
     p.rig.setState("die");
     this.spawnBloodPool(p.pos);
     this.spawnBlood(p.pos, 6, 0.75);
+    this.sound("scream1");
+    this.sound("hit_floor", { delay: 0.55 });
     if (this.mode === "dm") {
       if (source && source !== p) source.frags++;
       p.respawn = 2.4;
@@ -27615,6 +27730,7 @@ var Game = class _Game {
       p.mesh.rotation.y += dt * 1.6;
       const collector = this.players.find((pl) => pl.alive && this.horizontalDist(pl.pos, p.mesh.position) < 0.5);
       if (!collector) continue;
+      this.sound("pickup");
       const entries = [];
       let total = 0;
       for (const w of WEAPONS) {
@@ -27750,6 +27866,7 @@ var Game = class _Game {
     this.bloodTextures = textures.slice(0, 6);
     this.bloodMaterials = this.bloodTextures.map((t) => this.makeBloodMaterial(t));
     this.bloodPoolMaterial = this.makeBloodMaterial(textures[6]);
+    this.bloodScorchMaterial = this.makeBloodMaterial(getScorchTexture());
   }
   makeBloodMaterial(texture) {
     return new MeshBasicMaterial({
@@ -27797,6 +27914,7 @@ var Game = class _Game {
     this.bloodCamera.updateProjectionMatrix();
     const materials = [...this.bloodMaterials];
     if (this.bloodPoolMaterial) materials.push(this.bloodPoolMaterial);
+    if (this.bloodScorchMaterial) materials.push(this.bloodScorchMaterial);
     for (const material of materials) {
       const mesh = new InstancedMesh(this.bloodStampGeometry, material, 2048);
       mesh.frustumCulled = false;
@@ -27912,31 +28030,91 @@ var Game = class _Game {
     this.scene.add(mesh, glow2);
     this.effects.push({ mesh, glow: glow2, life, maxLife: life, grow });
   }
-  /** Persistent ground decal, the 3D equivalent of `Draw_ScorchMark`. */
+  /** One InstancedMesh holds every wall impact decal. */
+  createWallMarks() {
+    const geometry = new PlaneGeometry(1, 1);
+    const material = new MeshBasicMaterial({
+      map: getWallMarkTexture(),
+      transparent: true,
+      alphaTest: 0.02,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    const marks = new InstancedMesh(geometry, material, this.WALL_MARK_MAX);
+    marks.count = 0;
+    marks.frustumCulled = false;
+    marks.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(marks);
+    this.wallMarks = marks;
+  }
+  addWallMark(point, nx, nz, size) {
+    if (!this.wallMarks) return;
+    this.wallMarkNormal.set(nx, 0, nz);
+    this.wallMarkQuat.setFromUnitVectors(this.wallMarkAxis, this.wallMarkNormal);
+    this.wallMarkPos.copy(point).addScaledVector(this.wallMarkNormal, 4e-3);
+    this.wallMarkScale.set(size, size, 1);
+    this.wallMarkMatrix.compose(this.wallMarkPos, this.wallMarkQuat, this.wallMarkScale);
+    this.wallMarks.setMatrixAt(this.wallMarkCursor, this.wallMarkMatrix);
+    this.wallMarks.instanceMatrix.needsUpdate = true;
+    this.wallMarkCursor = (this.wallMarkCursor + 1) % this.WALL_MARK_MAX;
+    this.wallMarkCount = Math.min(this.wallMarkCount + 1, this.WALL_MARK_MAX);
+    this.wallMarks.count = this.wallMarkCount;
+  }
+  wallFaceNormal(wall, point) {
+    const distances = [
+      Math.abs(point.x - wall.minX),
+      Math.abs(point.x - wall.maxX),
+      Math.abs(point.z - wall.minZ),
+      Math.abs(point.z - wall.maxZ)
+    ];
+    const m = Math.min(...distances);
+    if (m === distances[0]) return { nx: -1, nz: 0 };
+    if (m === distances[1]) return { nx: 1, nz: 0 };
+    if (m === distances[2]) return { nx: 0, nz: -1 };
+    return { nx: 0, nz: 1 };
+  }
+  /** Explosions leave larger marks on the nearest visible wall faces. */
+  addExplosionWallMarks(at, radius) {
+    const hits = [];
+    for (const wall of this.walls) {
+      if (this.outerWalls.includes(wall)) continue;
+      let nx = 0, nz = 0, px = 0, pz = 0;
+      const cx = Math.max(wall.minX, Math.min(at.x, wall.maxX));
+      const cz = Math.max(wall.minZ, Math.min(at.z, wall.maxZ));
+      if (at.x < wall.minX) {
+        nx = -1;
+        px = wall.minX;
+        pz = cz;
+      } else if (at.x > wall.maxX) {
+        nx = 1;
+        px = wall.maxX;
+        pz = cz;
+      } else if (at.z < wall.minZ) {
+        nz = -1;
+        px = cx;
+        pz = wall.minZ;
+      } else if (at.z > wall.maxZ) {
+        nz = 1;
+        px = cx;
+        pz = wall.maxZ;
+      } else continue;
+      const dist = Math.hypot(at.x - px, at.z - pz);
+      if (dist > radius * 1.25) continue;
+      hits.push({ point: new Vector3(px, 0.3 + Math.random() * 0.45, pz), nx, nz, dist });
+    }
+    hits.sort((a, b) => a.dist - b.dist);
+    for (const hit of hits.slice(0, 3)) {
+      this.addWallMark(hit.point, hit.nx, hit.nz, 0.5 + Math.random() * 0.25);
+    }
+  }
+  /** Ground decal drawn into the same floor RT as blood (`Draw_ScorchMark`). */
   spawnScorch(at, radius) {
-    if (!this.scorchMaterial) {
-      this.scorchMaterial = new MeshBasicMaterial({
-        map: getScorchTexture(),
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        side: DoubleSide,
-        toneMapped: false
-      });
-    }
-    const size = Math.max(0.8, radius * 2.8);
-    const mesh = new Mesh(new PlaneGeometry(size, size), this.scorchMaterial);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = Math.random() * Math.PI * 2;
-    mesh.position.set(at.x, 6e-3, at.z);
-    mesh.renderOrder = 2;
-    this.scene.add(mesh);
-    this.scorchMarks.push(mesh);
-    if (this.scorchMarks.length > MAX_SCORCH_MARKS) {
-      const old = this.scorchMarks.shift();
-      this.scene.remove(old);
-      old.geometry.dispose();
-    }
+    if (!this.bloodScorchMaterial) return;
+    this.queueBloodStamp(this.bloodScorchMaterial, at, Math.max(0.8, radius * 2.8));
+    this.addExplosionWallMarks(at, radius);
   }
   updatePendingExplosions(dt) {
     for (let i = this.pendingExplosions.length - 1; i >= 0; i--) {
@@ -28103,6 +28281,7 @@ var Game = class _Game {
     this.gameOver = true;
     this.paused = false;
     const winner = this.mode === "dm" ? this.players.find((p) => p.frags >= this.fragTarget)?.index ?? this.players.slice().sort((a, b) => b.frags - a.frags)[0]?.index ?? null : null;
+    this.sound("world_end");
     this.emit({ type: "gameover", win: winner !== null ? true : win, winner });
   }
 };
@@ -28487,9 +28666,10 @@ var root = document.documentElement;
 var ui = window.BH;
 var readSettings = () => ui?.settings?.get() ?? {};
 var CAM_LOOK_Y = 0.3;
-var CAM_OFFSET_Y = 8.9;
-var CAM_OFFSET_Z = 7.6;
+var CAM_OFFSET_Y = 7.2;
+var CAM_OFFSET_Z = 6.1;
 var CAM_DISTANCE = Math.hypot(CAM_OFFSET_Y, CAM_OFFSET_Z);
+var GAME_ASPECT = 4 / 3;
 var renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.domElement.id = "stage";
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * (readSettings().renderScale ?? 1));
@@ -28572,6 +28752,25 @@ var goodChecks = 0;
 var capLocked = false;
 var beforeDowngrade = 0;
 var checksSinceDowngrade = 99;
+function gameViewport() {
+  if (!session) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  let w = innerWidth, h = w / GAME_ASPECT;
+  if (h > innerHeight) {
+    h = innerHeight;
+    w = h * GAME_ASPECT;
+  }
+  return { x: (innerWidth - w) / 2, y: (innerHeight - h) / 2, w, h };
+}
+function layout() {
+  const v = gameViewport();
+  const canvas = renderer.domElement;
+  canvas.style.left = v.x + "px";
+  canvas.style.top = v.y + "px";
+  renderer.setSize(v.w, v.h);
+  composer.setSize(v.w, v.h);
+  root.style.setProperty("--game-x", v.x + "px");
+  root.style.setProperty("--game-y", v.y + "px");
+}
 function applySettings() {
   const s = readSettings();
   const auto = s.autoQuality !== false;
@@ -28579,9 +28778,8 @@ function applySettings() {
   const q = QUALITY[auto ? tier : 0];
   const ratio = Math.min(devicePixelRatio, 2) * (s.renderScale ?? 1) * (auto ? q.scale : 1);
   renderer.setPixelRatio(ratio);
-  renderer.setSize(innerWidth, innerHeight);
   composer.setPixelRatio(ratio);
-  composer.setSize(innerWidth, innerHeight);
+  layout();
   if (session) session.game.setGlow(s.bloom !== false && (auto ? q.glow : true));
   window.dispatchEvent(new CustomEvent("bh:quality", {
     detail: { tier: auto ? tier : 0, target, fps: Math.round(1e3 / frameAvg) }
@@ -28616,6 +28814,7 @@ function stop() {
   session.sun.shadow.dispose();
   session = null;
   shadowBaked = false;
+  layout();
   window.__game = null;
   history.replaceState(null, "", location.pathname);
   ensureStage();
@@ -28635,7 +28834,7 @@ async function start(config) {
     scene.background = getBackdropTexture();
     scene.fog = new Fog(658707, 32, 80);
     scene.environment = envMap;
-    const camera = new PerspectiveCamera(46, innerWidth / innerHeight, 0.1, 100);
+    const camera = new PerspectiveCamera(46, GAME_ASPECT, 0.1, 100);
     camera.position.set(0, CAM_LOOK_Y + CAM_OFFSET_Y, CAM_OFFSET_Z);
     camera.lookAt(0, CAM_LOOK_Y, 0);
     const sun = addLights(scene, 13162751, 4864815, 0.7, 3, true);
@@ -28676,8 +28875,8 @@ var FIXED = 1 / 60;
 var clock = new Clock();
 var CAM_FOLLOW_RATE = 6.5;
 var CAM_ZOOM_RATE = 3.5;
-var CAM_MAX_ZOOM = 3;
-var CAM_FRAME_PAD = 0.72;
+var CAM_MAX_ZOOM = 4;
+var CAM_FRAME_PAD = 0.82;
 var camWanted = new Vector3();
 function updateCamera(s, dt, snap = false) {
   const players = s.game.cameraPlayers;
@@ -28701,17 +28900,22 @@ function updateCamera(s, dt, snap = false) {
   const halfFov = MathUtils.degToRad(s.camera.fov / 2);
   const tanV = Math.tan(halfFov);
   const tanH = tanV * s.camera.aspect;
-  const theta = Math.atan2(CAM_OFFSET_Y, CAM_OFFSET_Z);
-  const near = Math.max(0.08, theta - halfFov);
-  const far = Math.min(Math.PI / 2 - 0.05, theta + halfFov);
-  const groundV = Math.sin(theta) * (1 / Math.tan(near) - 1 / Math.tan(far));
-  const spanH = 2 * CAM_DISTANCE * tanH;
-  const spanV = CAM_DISTANCE * groundV;
-  const wantedZoom = MathUtils.clamp(Math.max(
-    1,
-    (maxX - minX) / (spanH * CAM_FRAME_PAD),
-    (maxZ - minZ) / (spanV * CAM_FRAME_PAD)
-  ), 1, CAM_MAX_ZOOM);
+  const zy = CAM_OFFSET_Y / CAM_DISTANCE;
+  const zz = CAM_OFFSET_Z / CAM_DISTANCE;
+  let wantedZoom = 1;
+  for (const p of players) {
+    if (!p.alive) continue;
+    const dx = p.pos.x - camWanted.x;
+    const dz = p.pos.z - camWanted.z;
+    const eyeZ = dz * zz - CAM_LOOK_Y * zy;
+    const camY = -CAM_LOOK_Y * zz - dz * zy;
+    wantedZoom = Math.max(
+      wantedZoom,
+      (Math.abs(dx) / (CAM_FRAME_PAD * tanH) + eyeZ) / CAM_DISTANCE,
+      (Math.abs(camY) / (CAM_FRAME_PAD * tanV) + eyeZ) / CAM_DISTANCE
+    );
+  }
+  wantedZoom = MathUtils.clamp(wantedZoom, 1, CAM_MAX_ZOOM);
   if (snap) {
     s.focus.copy(camWanted);
     s.zoom = wantedZoom;
@@ -28786,15 +28990,9 @@ function frame() {
   }
 }
 addEventListener("resize", () => {
-  const aspect2 = innerWidth / innerHeight;
-  menuCamera.aspect = aspect2;
+  menuCamera.aspect = innerWidth / innerHeight;
   menuCamera.updateProjectionMatrix();
-  if (session) {
-    session.camera.aspect = aspect2;
-    session.camera.updateProjectionMatrix();
-  }
-  renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
+  layout();
 });
 function ensureStage() {
   if (stage || stageLoading) return;
