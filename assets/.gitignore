@@ -1,0 +1,2 @@
+# forma preview PNGs are regenerable build artifacts
+models/generated/*.png
