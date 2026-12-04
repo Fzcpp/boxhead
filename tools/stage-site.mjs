@@ -13,6 +13,8 @@ rmSync(site, { recursive: true, force: true });
 mkdirSync(site, { recursive: true });
 
 copyFileSync(join(root, 'game.html'), join(site, 'game.html'));
+// Pages serves index.html at the site root, so mirror the entry page there.
+copyFileSync(join(site, 'game.html'), join(site, 'index.html'));
 cpSync(join(root, 'ui'), join(site, 'ui'), { recursive: true });
 cpSync(join(root, 'demo'), join(site, 'demo'), { recursive: true });
 
