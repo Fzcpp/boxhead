@@ -1,3 +1,0 @@
-wall1 = box(1.20, 0.30, 1.10)
-  | bevel(all, 0.025, segs=2)
-  | mat("concrete", color=(0.62, 0.62, 0.58), metallic=0.0, roughness=0.85)
