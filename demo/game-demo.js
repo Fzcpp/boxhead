@@ -24934,6 +24934,9 @@ var blob = null;
 var backdrop = null;
 var scorch = null;
 var wallMark = null;
+var hazard = null;
+var zombieFace = null;
+var devilFace = null;
 function canvasTexture(draw) {
   const canvas = document.createElement("canvas");
   const size = 128;
@@ -25039,6 +25042,204 @@ function getBlobTexture() {
   }
   return blob;
 }
+function getHazardTexture() {
+  if (!hazard) {
+    hazard = canvasTexture((ctx, s) => {
+      ctx.fillStyle = "#dda51f";
+      ctx.fillRect(0, 0, s, s);
+      ctx.save();
+      ctx.translate(s / 2, s / 2);
+      ctx.rotate(-Math.PI / 4);
+      for (let x = -s * 1.5; x < s * 1.5; x += 34) {
+        ctx.fillStyle = "#17130f";
+        ctx.fillRect(x, -s, 10, s * 2);
+      }
+      ctx.restore();
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = "#f8e6b0";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 9; i++) {
+        const y = 10 + i * 15 % 108;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(s, y + 5);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    });
+    hazard.wrapS = hazard.wrapT = RepeatWrapping;
+    hazard.repeat.set(2, 1);
+    hazard.magFilter = NearestFilter;
+    hazard.minFilter = NearestFilter;
+  }
+  return hazard;
+}
+function getFaceTexture(kind) {
+  if (kind === "zombie") {
+    if (!zombieFace) {
+      zombieFace = canvasTexture((ctx, s) => {
+        ctx.clearRect(0, 0, s, s);
+        ctx.fillStyle = "rgba(18, 20, 12, 0.86)";
+        for (const x of [43, 85]) {
+          ctx.beginPath();
+          ctx.ellipse(x, 49, 12, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.save();
+        ctx.shadowColor = "#ff4b21";
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = "#ff6a32";
+        for (const x of [43, 85]) {
+          ctx.beginPath();
+          ctx.ellipse(x, 49, 5.5, 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.strokeStyle = "rgba(24, 18, 12, 0.92)";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(44, 79);
+        ctx.quadraticCurveTo(64, 86, 84, 78);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 5; i++) {
+          const x = 48 + i * 8;
+          ctx.beginPath();
+          ctx.moveTo(x, 76);
+          ctx.lineTo(x + 2, 87);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = "rgba(52, 70, 40, 0.9)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(70, 26);
+        ctx.lineTo(78, 38);
+        ctx.stroke();
+      });
+      zombieFace.magFilter = NearestFilter;
+      zombieFace.minFilter = NearestFilter;
+    }
+    return zombieFace;
+  }
+  if (!devilFace) {
+    devilFace = canvasTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      ctx.fillStyle = "rgba(24, 3, 2, 0.65)";
+      ctx.beginPath();
+      ctx.moveTo(28, 34);
+      ctx.lineTo(62, 44);
+      ctx.lineTo(92, 32);
+      ctx.lineTo(96, 48);
+      ctx.lineTo(64, 58);
+      ctx.lineTo(28, 50);
+      ctx.closePath();
+      ctx.fill();
+      ctx.save();
+      ctx.shadowColor = "#ffb21e";
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = "#ffd23e";
+      ctx.beginPath();
+      ctx.moveTo(34, 52);
+      ctx.lineTo(53, 48);
+      ctx.lineTo(47, 61);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(74, 48);
+      ctx.lineTo(93, 52);
+      ctx.lineTo(80, 61);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "rgba(26, 4, 3, 0.94)";
+      ctx.beginPath();
+      ctx.moveTo(38, 80);
+      ctx.lineTo(52, 76);
+      ctx.lineTo(62, 84);
+      ctx.lineTo(72, 76);
+      ctx.lineTo(90, 81);
+      ctx.lineTo(82, 98);
+      ctx.lineTo(47, 98);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#d9c7a2";
+      for (const x of [48, 62, 76]) {
+        ctx.beginPath();
+        ctx.moveTo(x, 82);
+        ctx.lineTo(x + 6, 82);
+        ctx.lineTo(x + 3, 92);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+    devilFace.magFilter = NearestFilter;
+    devilFace.minFilter = NearestFilter;
+  }
+  return devilFace;
+}
+
+// src/game/renderDetail.ts
+function addFacetShading(geometry, { contrast = 0.16, jitter = 0.022, tint = 0.018 } = {}) {
+  if (!geometry.getAttribute("position") || geometry.getAttribute("color")) return geometry;
+  const geo = geometry.index ? geometry.toNonIndexed() : geometry;
+  const position = geo.getAttribute("position");
+  const colors = new Float32Array(position.count * 3);
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  const ab = new Vector3();
+  const ac = new Vector3();
+  const normal = new Vector3();
+  const color = new Color();
+  for (let i = 0; i + 2 < position.count; i += 3) {
+    a.fromBufferAttribute(position, i);
+    b.fromBufferAttribute(position, i + 1);
+    c.fromBufferAttribute(position, i + 2);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    normal.crossVectors(ab, ac);
+    if (normal.lengthSq() < 1e-10) normal.set(0, 1, 0);
+    else normal.normalize();
+    const up = normal.y * 0.5 + 0.5;
+    const hash = Math.abs(Math.sin(i / 3 * 12.9898 + normal.x * 7.233 + normal.z * 3.117) * 43758.5453) % 1;
+    const shade = 1 - contrast * 0.5 + contrast * (up * 0.78 + hash * 0.22);
+    const warm = 1 + normal.x * tint;
+    const cool = 1 - normal.z * tint;
+    const j = (hash - 0.5) * jitter;
+    color.setRGB(
+      Math.min(1, Math.max(0.72, shade * warm + j)),
+      Math.min(1, Math.max(0.72, shade + j)),
+      Math.min(1, Math.max(0.72, shade * cool + j))
+    );
+    for (let k = 0; k < 3; k++) {
+      colors[(i + k) * 3] = color.r;
+      colors[(i + k) * 3 + 1] = color.g;
+      colors[(i + k) * 3 + 2] = color.b;
+    }
+  }
+  geo.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  return geo;
+}
+function addRimLight(material, color, strength = 0.18) {
+  if (material.userData.lowpolyRim) return;
+  material.userData.lowpolyRim = true;
+  const rimColor = new Color(color);
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.rimColor = { value: rimColor };
+    shader.uniforms.rimStrength = { value: strength };
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <common>",
+      "#include <common>\nuniform vec3 rimColor;\nuniform float rimStrength;"
+    ).replace(
+      "#include <output_fragment>",
+      `float lowpolyRim = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0), 2.35);
+        outgoingLight += rimColor * (lowpolyRim * rimStrength);
+        #include <output_fragment>`
+    );
+  };
+  material.customProgramCacheKey = () => "lowpoly-rim-v1";
+  material.needsUpdate = true;
+}
 
 // src/game/CharacterRig.ts
 var ANIMATED = [
@@ -25058,6 +25259,91 @@ var ONE_SHOT = {
   attack: 0.56
 };
 var HIT_AMP = 0.4;
+var CHARACTER_PALETTES = {
+  zombie: {
+    skin: [8362848, 9086571, 7309911, 9676152],
+    body: [4147766, 4867128, 3555631, 5326394],
+    accent: [8073512, 6044208, 4936040, 7027249],
+    hair: [2169621, 2761499, 1643794],
+    shoe: [2301208, 1775378]
+  },
+  devil: {
+    skin: [12071458, 12728868],
+    body: [6164756, 6951959],
+    accent: [2820876, 3870480],
+    horn: [2824983, 3810336],
+    shoe: [1707276]
+  },
+  swat: {
+    body: [1121592],
+    accent: [14081254],
+    skin: [13207376],
+    shoe: [658708],
+    visor: [660516]
+  },
+  gijoe: {
+    body: [4082208],
+    accent: [9075258],
+    skin: [13207376],
+    shoe: [2366482]
+  },
+  bond: {
+    body: [1447709],
+    accent: [15000804],
+    skin: [13207376],
+    hair: [2759442],
+    shoe: [855570]
+  },
+  bambo: {
+    body: [2106411],
+    accent: [3050298],
+    skin: [12155461],
+    shoe: [855570]
+  }
+};
+var MATERIAL_ROUGHNESS = {
+  skin: 0.62,
+  body: 0.78,
+  accent: 0.62,
+  shoe: 0.86,
+  hair: 0.9,
+  visor: 0.24,
+  horn: 0.5
+};
+var MATERIAL_METALNESS = { visor: 0.45, horn: 0.08 };
+var RIM_COLOR = {
+  zombie: 7907435,
+  devil: 12732965,
+  default: 7575240
+};
+var RIM_STRENGTH = { zombie: 0.24, devil: 0.28 };
+function styleCharacterMaterial(std, kind, seed) {
+  if (!std.isMeshStandardMaterial) return;
+  const name = std.name || "";
+  const colors = CHARACTER_PALETTES[kind]?.[name];
+  if (colors && colors.length) {
+    const index2 = Math.abs(Math.floor(seed * 37.17)) % colors.length;
+    std.color.setHex(colors[index2]);
+  }
+  if (MATERIAL_ROUGHNESS[name] !== void 0) std.roughness = MATERIAL_ROUGHNESS[name];
+  if (MATERIAL_METALNESS[name] !== void 0) std.metalness = MATERIAL_METALNESS[name];
+  if (kind === "zombie" && name === "skin") {
+    std.emissive.setHex(726792);
+    std.emissiveIntensity = 0.5;
+  } else if (kind === "devil" && name === "skin") {
+    std.emissive.setHex(2753536);
+    std.emissiveIntensity = 0.7;
+  } else if (kind === "devil" && name === "horn") {
+    std.emissive.setHex(1706240);
+    std.emissiveIntensity = 0.55;
+  } else if (kind === "swat" && name === "visor") {
+    std.emissive.setHex(397342);
+    std.emissiveIntensity = 0.35;
+  }
+  std.flatShading = true;
+  std.needsUpdate = true;
+  addRimLight(std, RIM_COLOR[kind] ?? RIM_COLOR.default, RIM_STRENGTH[kind] ?? 0.18);
+}
 var easeOutCubic = (t) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 var easeInOut = (t) => {
   const x = Math.min(1, Math.max(0, t));
@@ -25088,11 +25374,13 @@ var CharacterRig = class {
   lastDt = 0;
   seed;
   style;
+  kind;
   cur = emptyPose();
   tgt = emptyPose();
   constructor(model, prefix, cfg, seed = 0, style = "humanoid") {
     this.seed = seed;
     this.style = style;
+    this.kind = prefix.replace(/_$/, "");
     this.root.add(this.body);
     for (const name of Object.keys(cfg.joints)) {
       const g = new Group();
@@ -25116,6 +25404,7 @@ var CharacterRig = class {
     model.traverse((obj) => {
       if (obj.isMesh) found.push(obj);
     });
+    let headMesh = null;
     for (const mesh of found) {
       const suffix = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
       const jointName = cfg.partSuffixToJoint[suffix] ?? "torso";
@@ -25135,15 +25424,29 @@ var CharacterRig = class {
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
+      const contrast = this.kind === "devil" ? 0.2 : this.kind === "zombie" ? 0.18 : 0.14;
+      const shaded = addFacetShading(mesh.geometry, { contrast, jitter: 0.022, tint: 0.02 });
+      if (shaded !== mesh.geometry) {
+        mesh.geometry.dispose();
+        mesh.geometry = shaded;
+      }
+      const hasVertexColors = Boolean(mesh.geometry.getAttribute("color"));
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         const std = m;
-        if (std.emissive && !this.originalEmissive.has(m)) {
-          this.originalEmissive.set(m, std.emissive.clone());
+        styleCharacterMaterial(std, this.kind, this.seed);
+        if (std.isMeshStandardMaterial) {
+          std.vertexColors = hasVertexColors;
+          std.needsUpdate = true;
+          if (std.emissive && !this.originalEmissive.has(m)) {
+            this.originalEmissive.set(m, std.emissive.clone());
+          }
         }
       }
+      if (suffix === "head") headMesh = mesh;
       joint.add(mesh);
     }
+    if (this.kind === "zombie" || this.kind === "devil") this.addFace(headMesh);
     this.flash = new Mesh(
       new BoxGeometry(0.09, 0.09, 0.3),
       new MeshBasicMaterial({ color: new Color(2.4, 2, 1.1), transparent: true, opacity: 0 })
@@ -25177,6 +25480,41 @@ var CharacterRig = class {
     shadow.position.y = 0.012;
     shadow.renderOrder = 1;
     this.root.add(shadow);
+  }
+  /**
+   * The forma heads are blank boxes. A tiny canvas decal adds glowing eyes and
+   * a mouth without adding more geometry per character.
+   */
+  addFace(headMesh) {
+    if (!headMesh) return;
+    const head = this.joints.get("head");
+    if (!head) return;
+    headMesh.geometry.computeBoundingBox();
+    const bounds = headMesh.geometry.boundingBox;
+    if (!bounds) return;
+    const box = bounds.clone().translate(headMesh.position);
+    const width = box.max.x - box.min.x;
+    const height = box.max.y - box.min.y;
+    if (width <= 0 || height <= 0) return;
+    const isDevil = this.kind === "devil";
+    const texture = getFaceTexture(isDevil ? "devil" : "zombie");
+    const material = new MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const face = new Mesh(
+      new PlaneGeometry(width * (isDevil ? 0.72 : 0.7), height * (isDevil ? 0.72 : 0.66)),
+      material
+    );
+    face.position.set(
+      (box.min.x + box.max.x) / 2,
+      (box.min.y + box.max.y) / 2,
+      box.max.z + 6e-3
+    );
+    face.renderOrder = 2;
+    head.add(face);
   }
   get current() {
     return this.state;
@@ -25480,17 +25818,24 @@ function buildLevelGeometry(level, mirrorZ) {
     cg.translate(cx, 1.22, z);
     capGeos.push(cg);
   }
-  const add = (parts, material, name) => {
+  const add = (parts, material, name, facet = false) => {
     if (!parts.length) return;
-    const geo = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
+    let geo = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
     if (parts.length > 1) parts.forEach((p) => p.dispose());
     if (!geo) return;
+    if (facet) {
+      const shaded = addFacetShading(geo, { contrast: 0.12, jitter: 0.018, tint: 0.014 });
+      if (shaded !== geo) geo.dispose();
+      geo = shaded;
+      material.vertexColors = true;
+      material.needsUpdate = true;
+    }
     const mesh = new Mesh(geo, material);
     mesh.name = name;
     group.add(mesh);
   };
-  add(wallGeos, matWall, "wall_merged");
-  add(capGeos, matCap, "cap_merged");
+  add(wallGeos, matWall, "wall_merged", true);
+  add(capGeos, matCap, "cap_merged", true);
   group.traverse((o) => {
     const mesh = o;
     if (mesh.isMesh) {
@@ -25722,7 +26067,7 @@ var Game = class _Game {
     for (const z of this.zombies) z.rig.glowEnabled = on;
     for (const d of this.devils) d.rig.glowEnabled = on;
   }
-  /** Circular contact shadow for pickups / barrels; no shadow-map needed. */
+  /** Circular contact shadow for pickups / barrels / dynamic props; no shadow-map needed. */
   addBlob(parent, size, y, opacity = 0.5) {
     const shadow = new Mesh(
       new PlaneGeometry(size, size),
@@ -25762,11 +26107,18 @@ var Game = class _Game {
         if (!std.isMeshStandardMaterial || seen.has(std)) continue;
         seen.add(std);
         std.envMapIntensity = envIntensity;
-        if (detail === "wall") std.color.setHex(3687548);
-        else if (detail === "floor") std.color.setHex(10654587);
-        else if (detail === "cap") {
-          std.color.setHex(12568274);
-          std.roughness = 0.7;
+        if (detail === "wall") {
+          std.color.setHex(4148614);
+          std.roughness = 0.78;
+          std.metalness = 0.02;
+        } else if (detail === "floor") {
+          std.color.setHex(11772292);
+          std.roughness = 0.9;
+          std.metalness = 0;
+        } else if (detail === "cap") {
+          std.color.setHex(12433580);
+          std.roughness = 0.68;
+          std.metalness = 0.03;
         }
         if (!detail || detail === "cap") continue;
         const pattern = detail === "floor" ? FLOOR_DETAIL : WALL_DETAIL;
@@ -25900,7 +26252,7 @@ var Game = class _Game {
     const rig = new CharacterRig(model, prefix, this.cfg, index2 * 0.8);
     rig.root.scale.setScalar(CHARACTER_SCALE);
     rig.root.position.set(x, 0, z);
-    this.enhanceMaterials(rig.root, 0.5);
+    this.enhanceMaterials(rig.root, 0.65);
     this.scene.add(rig.root);
     const gun = new Mesh(
       new BoxGeometry(0.09, 0.11, 0.36),
@@ -27620,68 +27972,124 @@ var Game = class _Game {
     p.rig.setState("idle");
     p.invuln = 25 / LOGIC_FPS;
   }
+  /**
+   * Runtime barrel: a rust-red drum with steel hoops, a hazard band and a
+   * soft contact shadow. `castShadow` stays false because the room shadow
+   * map is baked once; a barrel that explodes would otherwise leave a ghost.
+   */
+  makeBarrel(seed = 0) {
+    const group = new Group();
+    const bodyColors = [9384998, 10501162, 8139560, 10109481];
+    const bodyColor = bodyColors[Math.abs(Math.floor(seed) * 13) % bodyColors.length];
+    const bodyMat = new MeshStandardMaterial({
+      color: bodyColor,
+      roughness: 0.42,
+      metalness: 0.38,
+      flatShading: true,
+      emissive: 1574144,
+      emissiveIntensity: 0.32
+    });
+    const body = new Mesh(new CylinderGeometry(0.13, 0.145, 0.34, 12), bodyMat);
+    body.position.y = 0.17;
+    body.castShadow = false;
+    body.receiveShadow = true;
+    body.geometry = addFacetShading(body.geometry, { contrast: 0.2, jitter: 0.025, tint: 0.02 });
+    bodyMat.vertexColors = true;
+    addRimLight(bodyMat, 16747092, 0.2);
+    group.add(body);
+    const steelMat = new MeshStandardMaterial({
+      color: 4277580,
+      roughness: 0.32,
+      metalness: 0.64,
+      flatShading: true
+    });
+    addRimLight(steelMat, 16752736, 0.16);
+    const steelParts = [];
+    for (const y of [0.075, 0.285]) {
+      const hoop = new CylinderGeometry(0.148, 0.148, 0.022, 12);
+      hoop.translate(0, y, 0);
+      steelParts.push(hoop);
+    }
+    const lid = new CylinderGeometry(0.118, 0.134, 0.026, 12);
+    lid.translate(0, 0.352, 0);
+    steelParts.push(lid);
+    const valve = new CylinderGeometry(0.026, 0.03, 0.022, 8);
+    valve.translate(0.055, 0.372, 0.015);
+    steelParts.push(valve);
+    const steelGeo = mergeGeometries(steelParts, false);
+    steelParts.forEach((part) => part.dispose());
+    const steel = new Mesh(steelGeo, steelMat);
+    steel.castShadow = false;
+    steel.receiveShadow = true;
+    group.add(steel);
+    const hazardMat = new MeshStandardMaterial({
+      map: getHazardTexture(),
+      roughness: 0.46,
+      metalness: 0.2,
+      emissive: 4859392,
+      emissiveIntensity: 0.45,
+      side: DoubleSide
+    });
+    const hazard2 = new Mesh(
+      new CylinderGeometry(0.147, 0.149, 0.06, 12, 1, true),
+      hazardMat
+    );
+    hazard2.position.y = 0.2;
+    hazard2.castShadow = false;
+    group.add(hazard2);
+    this.addBlob(group, 0.95, 6e-3, 0.46);
+    group.rotation.y = seed * 1.7;
+    return group;
+  }
   spawnBarrels() {
-    for (const p of this.level.barrels) {
+    this.level.barrels.forEach((p, index2) => {
       const pos = new Vector3(this.toWorldX(p.x), 0, this.toWorldZ(p.y));
-      const group = new Group();
-      const body = new Mesh(
-        new CylinderGeometry(0.13, 0.14, 0.32, 14),
-        new MeshStandardMaterial({ color: 9278364, roughness: 0.55, metalness: 0.2 })
-      );
-      body.position.y = 0.16;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      const band = new Mesh(
-        new CylinderGeometry(0.135, 0.135, 0.08, 14),
-        new MeshStandardMaterial({ color: 11546672, roughness: 0.5 })
-      );
-      band.position.y = 0.22;
-      group.add(body, band);
-      this.addBlob(group, 0.8, 8e-3, 0.45);
+      const group = this.makeBarrel(index2 + 1);
       group.position.copy(pos);
-      group.rotation.y = Math.random() * Math.PI;
       this.scene.add(group);
       this.barrels.push({ mesh: group, pos, hp: BARREL_HP, alive: true });
-    }
+    });
   }
   explodeBarrel(barrel, owner) {
     if (!barrel.alive) return;
     barrel.alive = false;
     this.scene.remove(barrel.mesh);
+    barrel.mesh.traverse((o) => {
+      const mesh = o;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((material) => material.dispose());
+    });
     this.spawnExplosion(barrel.pos, 16742943, 2.2, 0.55);
     this.explode(barrel.pos, BARREL_DAMAGE, owner, "barrel_obj");
   }
   placeBarrel(at) {
-    const group = new Group();
-    const body = new Mesh(
-      new CylinderGeometry(0.13, 0.14, 0.32, 14),
-      new MeshStandardMaterial({ color: 9278364, roughness: 0.55, metalness: 0.2 })
-    );
-    body.position.y = 0.16;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    const band = new Mesh(
-      new CylinderGeometry(0.135, 0.135, 0.08, 14),
-      new MeshStandardMaterial({ color: 11546672, roughness: 0.5 })
-    );
-    band.position.y = 0.22;
-    group.add(body, band);
-    this.addBlob(group, 0.8, 8e-3, 0.45);
+    const group = this.makeBarrel(Math.floor(Math.random() * 997) + 1);
     const pos = new Vector3(at.x, 0, at.z);
     group.position.copy(pos);
     this.scene.add(group);
     this.barrels.push({ mesh: group, pos, hp: BARREL_HP, alive: true });
   }
   placeFakeWall(p, at, dir) {
+    const wallMat = new MeshStandardMaterial({
+      color: 10124120,
+      roughness: 0.78,
+      metalness: 0.02,
+      flatShading: true
+    });
+    wallMat.vertexColors = true;
+    addRimLight(wallMat, 16757882, 0.16);
     const mesh = new Mesh(
-      new BoxGeometry(1, 1.1, 0.18),
-      new MeshStandardMaterial({ color: 10124120, roughness: 0.8 })
+      addFacetShading(new BoxGeometry(1, 1.1, 0.18), { contrast: 0.18, jitter: 0.03 }),
+      wallMat
     );
     mesh.position.set(at.x + dir.x * 0.7, 0.55, at.z + dir.z * 0.7);
     const angle = Math.atan2(dir.x, dir.z);
     mesh.rotation.y = angle;
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
+    this.addBlob(mesh, 1.2, -0.54, 0.34);
     this.scene.add(mesh);
     const halfX = Math.abs(Math.cos(angle)) * 0.5 + Math.abs(Math.sin(angle)) * 0.09;
     const halfZ = Math.abs(Math.sin(angle)) * 0.5 + Math.abs(Math.cos(angle)) * 0.09;
@@ -28192,7 +28600,7 @@ var Game = class _Game {
       const rig = new CharacterRig(zt.clone(true), "zombie_", this.cfg, Math.random() * 6, "zombie");
       rig.root.scale.setScalar(CHARACTER_SCALE);
       rig.root.position.set(x, 0, z);
-      this.enhanceMaterials(rig.root, 0.35);
+      this.enhanceMaterials(rig.root, 0.55);
       this.scene.add(rig.root);
       this.zombies.push({
         rig,
@@ -28222,7 +28630,7 @@ var Game = class _Game {
     const rig = new CharacterRig(dtp.clone(true), "devil_", this.cfg, Math.random() * 6);
     rig.root.scale.setScalar(CHARACTER_SCALE);
     rig.root.position.set(x, 0, z);
-    this.enhanceMaterials(rig.root, 0.35);
+    this.enhanceMaterials(rig.root, 0.55);
     this.scene.add(rig.root);
     this.devils.push({
       rig,
@@ -28678,13 +29086,13 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.toneMapping = ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.16;
 renderer.outputColorSpace = SRGBColorSpace;
 document.body.prepend(renderer.domElement);
 var pmrem = new PMREMGenerator(renderer);
 var envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 pmrem.dispose();
-function addLights(scene, sky, ground, hemiIntensity, sunIntensity, shadows = false) {
+function addLights(scene, sky, ground, hemiIntensity, sunIntensity, shadows = false, fillIntensity = 0.35, rimIntensity = 0.25) {
   scene.add(new HemisphereLight(sky, ground, hemiIntensity));
   const sun = new DirectionalLight(16773336, sunIntensity);
   sun.position.set(7, 14, 9);
@@ -28701,10 +29109,10 @@ function addLights(scene, sky, ground, hemiIntensity, sunIntensity, shadows = fa
     sun.shadow.bias = -15e-5;
     sun.shadow.normalBias = 0.025;
   }
-  const fill = new DirectionalLight(8366335, 0.35);
-  fill.position.set(-8, 6, -5);
-  const rim = new DirectionalLight(10138879, 0.25);
-  rim.position.set(-4, 5, 8);
+  const fill = new DirectionalLight(8366335, fillIntensity);
+  fill.position.set(-8, 6, 5);
+  const rim = new DirectionalLight(10138879, rimIntensity);
+  rim.position.set(-4, 7, -9);
   scene.add(sun, fill, rim);
   return sun;
 }
@@ -28837,7 +29245,7 @@ async function start(config) {
     const camera = new PerspectiveCamera(46, GAME_ASPECT, 0.1, 100);
     camera.position.set(0, CAM_LOOK_Y + CAM_OFFSET_Y, CAM_OFFSET_Z);
     camera.lookAt(0, CAM_LOOK_Y, 0);
-    const sun = addLights(scene, 13162751, 4864815, 0.7, 3, true);
+    const sun = addLights(scene, 13162751, 4864815, 0.55, 3.1, true, 0.45, 0.55);
     const game = await Game.create(scene, camera, renderer, config.mode, {
       level: config.level,
       p1: config.p1,

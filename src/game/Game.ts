@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CharacterRig, type JointsConfig } from './CharacterRig';
-import { getBlobTexture, getGlowTexture, getScorchTexture, getWallMarkTexture } from './textures';
+import { getBlobTexture, getGlowTexture, getHazardTexture, getScorchTexture, getWallMarkTexture } from './textures';
 import { buildLevelGeometry } from './levelGeometry';
+import { addFacetShading, addRimLight } from './renderDetail';
 
 export type GameMode = 'single' | 'coop' | 'dm';
 
@@ -395,7 +397,7 @@ export class Game {
     for (const d of this.devils) d.rig.glowEnabled = on;
   }
 
-  /** Circular contact shadow for pickups / barrels; no shadow-map needed. */
+  /** Circular contact shadow for pickups / barrels / dynamic props; no shadow-map needed. */
   private addBlob(parent: THREE.Object3D, size: number, y: number, opacity = 0.5) {
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(size, size),
@@ -435,9 +437,19 @@ export class Game {
         std.envMapIntensity = envIntensity;
         // The raw GLB colours are extremely saturated once ACES + strong sun
         // are applied; rebalance them into a muted, believable palette.
-        if (detail === 'wall') std.color.setHex(0x38447c);
-        else if (detail === 'floor') std.color.setHex(0xa2937b);
-        else if (detail === 'cap') { std.color.setHex(0xbfc6d2); std.roughness = 0.7; }
+        if (detail === 'wall') {
+          std.color.setHex(0x3f4d86);
+          std.roughness = 0.78;
+          std.metalness = 0.02;
+        } else if (detail === 'floor') {
+          std.color.setHex(0xb3a184);
+          std.roughness = 0.9;
+          std.metalness = 0;
+        } else if (detail === 'cap') {
+          std.color.setHex(0xbdb8ac);
+          std.roughness = 0.68;
+          std.metalness = 0.03;
+        }
         if (!detail || detail === 'cap') continue;
         const pattern = detail === 'floor' ? FLOOR_DETAIL : WALL_DETAIL;
         std.onBeforeCompile = shader => {
@@ -594,7 +606,7 @@ export class Game {
     const rig = new CharacterRig(model, prefix, this.cfg, index * 0.8);
     rig.root.scale.setScalar(CHARACTER_SCALE);
     rig.root.position.set(x, 0, z);
-    this.enhanceMaterials(rig.root, 0.5);
+    this.enhanceMaterials(rig.root, 0.65);
     this.scene.add(rig.root);
 
     const gun = new THREE.Mesh(
@@ -2379,55 +2391,108 @@ export class Game {
     p.invuln = 25 / LOGIC_FPS;
   }
 
+  /**
+   * Runtime barrel: a rust-red drum with steel hoops, a hazard band and a
+   * soft contact shadow. `castShadow` stays false because the room shadow
+   * map is baked once; a barrel that explodes would otherwise leave a ghost.
+   */
+  private makeBarrel(seed = 0): THREE.Group {
+    const group = new THREE.Group();
+    const bodyColors = [0x8f3426, 0xa03c2a, 0x7c3328, 0x9a4229];
+    const bodyColor = bodyColors[Math.abs(Math.floor(seed) * 13) % bodyColors.length];
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: bodyColor,
+      roughness: 0.42,
+      metalness: 0.38,
+      flatShading: true,
+      emissive: 0x180500,
+      emissiveIntensity: 0.32,
+    });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.145, 0.34, 12), bodyMat);
+    body.position.y = 0.17;
+    body.castShadow = false;
+    body.receiveShadow = true;
+    body.geometry = addFacetShading(body.geometry, { contrast: 0.2, jitter: 0.025, tint: 0.02 });
+    bodyMat.vertexColors = true;
+    addRimLight(bodyMat, 0xff8a54, 0.2);
+    group.add(body);
+
+    // One merged steel mesh for both hoops, the lid and the valve. This keeps
+    // each barrel at four draw calls (body, hazard band, steel, contact shadow).
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x41454c, roughness: 0.32, metalness: 0.64, flatShading: true,
+    });
+    addRimLight(steelMat, 0xffa060, 0.16);
+    const steelParts: THREE.BufferGeometry[] = [];
+    for (const y of [0.075, 0.285]) {
+      const hoop = new THREE.CylinderGeometry(0.148, 0.148, 0.022, 12);
+      hoop.translate(0, y, 0);
+      steelParts.push(hoop);
+    }
+    const lid = new THREE.CylinderGeometry(0.118, 0.134, 0.026, 12);
+    lid.translate(0, 0.352, 0);
+    steelParts.push(lid);
+    const valve = new THREE.CylinderGeometry(0.026, 0.03, 0.022, 8);
+    valve.translate(0.055, 0.372, 0.015);
+    steelParts.push(valve);
+    const steelGeo = mergeGeometries(steelParts, false)!;
+    steelParts.forEach(part => part.dispose());
+    const steel = new THREE.Mesh(steelGeo, steelMat);
+    steel.castShadow = false;
+    steel.receiveShadow = true;
+    group.add(steel);
+
+    const hazardMat = new THREE.MeshStandardMaterial({
+      map: getHazardTexture(),
+      roughness: 0.46,
+      metalness: 0.2,
+      emissive: 0x4a2600,
+      emissiveIntensity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const hazard = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.147, 0.149, 0.06, 12, 1, true),
+      hazardMat,
+    );
+    hazard.position.y = 0.2;
+    hazard.castShadow = false;
+    group.add(hazard);
+
+    // Soft contact shadow; it is a child of the group, so explosions remove it
+    // together with the barrel instead of leaving a ghost behind.
+    this.addBlob(group, 0.95, 0.006, 0.46);
+    group.rotation.y = seed * 1.7;
+    return group;
+  }
+
   private spawnBarrels() {
-    for (const p of this.level.barrels) {
+    this.level.barrels.forEach((p, index) => {
       const pos = new THREE.Vector3(this.toWorldX(p.x), 0, this.toWorldZ(p.y));
-      const group = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.13, 0.14, 0.32, 14),
-        new THREE.MeshStandardMaterial({ color: 0x8d939c, roughness: 0.55, metalness: 0.2 })
-      );
-      body.position.y = 0.16;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      const band = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.135, 0.135, 0.08, 14),
-        new THREE.MeshStandardMaterial({ color: 0xb03030, roughness: 0.5 })
-      );
-      band.position.y = 0.22;
-      group.add(body, band);
-      this.addBlob(group, 0.8, 0.008, 0.45);
+      const group = this.makeBarrel(index + 1);
       group.position.copy(pos);
-      group.rotation.y = Math.random() * Math.PI;
       this.scene.add(group);
       this.barrels.push({ mesh: group, pos, hp: BARREL_HP, alive: true });
-    }
+    });
   }
 
   private explodeBarrel(barrel: Barrel, owner: PlayerState | null) {
     if (!barrel.alive) return;
     barrel.alive = false;
     this.scene.remove(barrel.mesh);
+    barrel.mesh.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach(material => material.dispose());
+    });
     this.spawnExplosion(barrel.pos, 0xff7a1f, 2.2, 0.55);
     this.explode(barrel.pos, BARREL_DAMAGE, owner, 'barrel_obj');
   }
 
   private placeBarrel(at: THREE.Vector3) {
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.13, 0.14, 0.32, 14),
-      new THREE.MeshStandardMaterial({ color: 0x8d939c, roughness: 0.55, metalness: 0.2 })
-    );
-    body.position.y = 0.16;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.135, 0.135, 0.08, 14),
-      new THREE.MeshStandardMaterial({ color: 0xb03030, roughness: 0.5 })
-    );
-    band.position.y = 0.22;
-    group.add(body, band);
-    this.addBlob(group, 0.8, 0.008, 0.45);
+    const group = this.makeBarrel(Math.floor(Math.random() * 997) + 1);
     const pos = new THREE.Vector3(at.x, 0, at.z);
     group.position.copy(pos);
     this.scene.add(group);
@@ -2435,15 +2500,22 @@ export class Game {
   }
 
   private placeFakeWall(p: PlayerState, at: THREE.Vector3, dir: THREE.Vector3) {
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x9a7b58, roughness: 0.78, metalness: 0.02, flatShading: true,
+    });
+    wallMat.vertexColors = true;
+    addRimLight(wallMat, 0xffb47a, 0.16);
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.0, 1.1, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0x9a7b58, roughness: 0.8 })
+      addFacetShading(new THREE.BoxGeometry(1.0, 1.1, 0.18), { contrast: 0.18, jitter: 0.03 }),
+      wallMat,
     );
     mesh.position.set(at.x + dir.x * 0.7, 0.55, at.z + dir.z * 0.7);
     const angle = Math.atan2(dir.x, dir.z);
     mesh.rotation.y = angle;
-    mesh.castShadow = true;
+    // Dynamic prop: keep it out of the one-time shadow bake, use a blob instead.
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
+    this.addBlob(mesh, 1.2, -0.54, 0.34);
     this.scene.add(mesh);
     // The rendered wall is a 1.0 × 0.18 plank oriented by `angle`; the collision
     // AABB must enclose that rotated rectangle, not a fixed 1 × 1 square.
@@ -2978,7 +3050,7 @@ export class Game {
       const rig = new CharacterRig(zt.clone(true), 'zombie_', this.cfg, Math.random() * 6, 'zombie');
       rig.root.scale.setScalar(CHARACTER_SCALE);
       rig.root.position.set(x, 0, z);
-      this.enhanceMaterials(rig.root, 0.35);
+      this.enhanceMaterials(rig.root, 0.55);
       this.scene.add(rig.root);
       this.zombies.push({
         rig, pos: new THREE.Vector3(x, 0, z), vel: new THREE.Vector3(), health: ZOMBIE_HEALTH,
@@ -3000,7 +3072,7 @@ export class Game {
     const rig = new CharacterRig(dtp.clone(true), 'devil_', this.cfg, Math.random() * 6);
     rig.root.scale.setScalar(CHARACTER_SCALE);
     rig.root.position.set(x, 0, z);
-    this.enhanceMaterials(rig.root, 0.35);
+    this.enhanceMaterials(rig.root, 0.55);
     this.scene.add(rig.root);
     this.devils.push({
       rig, pos: new THREE.Vector3(x, 0, z), vel: new THREE.Vector3(), health: DEVIL_HEALTH,

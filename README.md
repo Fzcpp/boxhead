@@ -6,7 +6,7 @@
 
 > 非官方、非商业的学习项目。Boxhead 2Play 原作版权归原作者所有；原作 SWF、反编译输出与提取素材仅作为研究参考随仓库保存，不用于游戏运行时。Ruffle/JRE/FFDec 不包含。
 
-当前打包版本：`demo/game-demo.js?v=77`。
+当前打包版本：`demo/game-demo.js?v=78`。
 
 ## 快速开始
 

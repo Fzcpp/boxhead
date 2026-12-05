@@ -60,7 +60,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.16;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.prepend(renderer.domElement);
 
@@ -68,7 +68,16 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 pmrem.dispose();
 
-function addLights(scene: THREE.Scene, sky: number, ground: number, hemiIntensity: number, sunIntensity: number, shadows = false): THREE.DirectionalLight {
+function addLights(
+  scene: THREE.Scene,
+  sky: number,
+  ground: number,
+  hemiIntensity: number,
+  sunIntensity: number,
+  shadows = false,
+  fillIntensity = 0.35,
+  rimIntensity = 0.25,
+): THREE.DirectionalLight {
   scene.add(new THREE.HemisphereLight(sky, ground, hemiIntensity));
   const sun = new THREE.DirectionalLight(0xfff0d8, sunIntensity);
   sun.position.set(7, 14, 9);
@@ -85,10 +94,11 @@ function addLights(scene: THREE.Scene, sky: number, ground: number, hemiIntensit
     sun.shadow.bias = -0.00015;
     sun.shadow.normalBias = 0.025;
   }
-  const fill = new THREE.DirectionalLight(0x7fa8ff, 0.35);
-  fill.position.set(-8, 6, -5);
-  const rim = new THREE.DirectionalLight(0x9ab4ff, 0.25);
-  rim.position.set(-4, 5, 8);
+  // Cool front fill, then a stronger back rim to pop silhouettes off the room.
+  const fill = new THREE.DirectionalLight(0x7fa8ff, fillIntensity);
+  fill.position.set(-8, 6, 5);
+  const rim = new THREE.DirectionalLight(0x9ab4ff, rimIntensity);
+  rim.position.set(-4, 7, -9);
   scene.add(sun, fill, rim);
   return sun;
 }
@@ -250,7 +260,7 @@ async function start(config: LaunchConfig) {
     const camera = new THREE.PerspectiveCamera(46, GAME_ASPECT, 0.1, 100);
     camera.position.set(0, CAM_LOOK_Y + CAM_OFFSET_Y, CAM_OFFSET_Z);
     camera.lookAt(0, CAM_LOOK_Y, 0);
-    const sun = addLights(scene, 0xc8d8ff, 0x4a3b2f, 0.7, 3.0, true);
+    const sun = addLights(scene, 0xc8d8ff, 0x4a3b2f, 0.55, 3.1, true, 0.45, 0.55);
     const game = await Game.create(scene, camera, renderer, config.mode, {
       level: config.level,
       p1: config.p1,

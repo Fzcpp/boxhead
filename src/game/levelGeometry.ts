@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addFacetShading } from './renderDetail';
 
 /**
  * The level GLBs are just boxes generated from the level JSON by
@@ -60,17 +61,24 @@ export function buildLevelGeometry(level: LevelShape, mirrorZ: boolean): THREE.G
     capGeos.push(cg);
   }
 
-  const add = (parts: THREE.BufferGeometry[], material: THREE.Material, name: string) => {
+  const add = (parts: THREE.BufferGeometry[], material: THREE.Material, name: string, facet = false) => {
     if (!parts.length) return;
-    const geo = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
+    let geo = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
     if (parts.length > 1) parts.forEach(p => p.dispose());
     if (!geo) return;
+    if (facet) {
+      const shaded = addFacetShading(geo, { contrast: 0.12, jitter: 0.018, tint: 0.014 });
+      if (shaded !== geo) geo.dispose();
+      geo = shaded;
+      material.vertexColors = true;
+      material.needsUpdate = true;
+    }
     const mesh = new THREE.Mesh(geo, material);
     mesh.name = name;
     group.add(mesh);
   };
-  add(wallGeos, matWall, 'wall_merged');
-  add(capGeos, matCap, 'cap_merged');
+  add(wallGeos, matWall, 'wall_merged', true);
+  add(capGeos, matCap, 'cap_merged', true);
 
   group.traverse(o => {
     const mesh = o as THREE.Mesh;

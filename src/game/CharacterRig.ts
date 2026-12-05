@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getBlobTexture, getGlowTexture } from './textures';
+import { getBlobTexture, getFaceTexture, getGlowTexture } from './textures';
+import { addFacetShading, addRimLight } from './renderDetail';
 
 export type CharState = 'idle' | 'move' | 'fire' | 'throw' | 'hit' | 'attack' | 'die';
 export type RigStyle = 'humanoid' | 'zombie';
@@ -30,6 +31,81 @@ const ONE_SHOT: Partial<Record<CharState, number>> = {
 // Hit flinch amplitude. Knockback distance is handled by Game; this only
 // scales the visual recoil pose so bullet hits do not throw the body around.
 const HIT_AMP = 0.4;
+
+type CharacterPalette = Record<string, number[]>;
+
+// Keep the original silhouettes, but give every archetype a readable palette.
+// Zombies get per-instance variation; players keep their iconic colours.
+const CHARACTER_PALETTES: Record<string, CharacterPalette> = {
+  zombie: {
+    skin: [0x7f9b60, 0x8aa66b, 0x6f8a57, 0x93a578],
+    body: [0x3f4a36, 0x4a4438, 0x36412f, 0x51463a],
+    accent: [0x7b3128, 0x5c3a30, 0x4b5168, 0x6b3a31],
+    hair: [0x211b15, 0x2a231b, 0x191512],
+    shoe: [0x231d18, 0x1b1712],
+  },
+  devil: {
+    skin: [0xb83222, 0xc23a24],
+    body: [0x5e1114, 0x6a1417],
+    accent: [0x2b0b0c, 0x3b0f10],
+    horn: [0x2b1b17, 0x3a2420],
+    shoe: [0x1a0d0c],
+  },
+  swat: {
+    body: [0x111d38], accent: [0xd6dce6], skin: [0xc98750],
+    shoe: [0x0a0d14], visor: [0x0a1424],
+  },
+  gijoe: {
+    body: [0x3e4a20], accent: [0x8a7a3a], skin: [0xc98750], shoe: [0x241c12],
+  },
+  bond: {
+    body: [0x16171d], accent: [0xe4e4e4], skin: [0xc98750],
+    hair: [0x2a1b12], shoe: [0x0d0e12],
+  },
+  bambo: {
+    body: [0x20242b], accent: [0x2e8b3a], skin: [0xb97a45], shoe: [0x0d0e12],
+  },
+};
+
+const MATERIAL_ROUGHNESS: Record<string, number> = {
+  skin: 0.62, body: 0.78, accent: 0.62, shoe: 0.86, hair: 0.9, visor: 0.24, horn: 0.5,
+};
+const MATERIAL_METALNESS: Record<string, number> = { visor: 0.45, horn: 0.08 };
+const RIM_COLOR: Record<string, number> = {
+  zombie: 0x78a86b, devil: 0xc24a25, default: 0x7396c8,
+};
+const RIM_STRENGTH: Record<string, number> = { zombie: 0.24, devil: 0.28 };
+
+function styleCharacterMaterial(std: THREE.MeshStandardMaterial, kind: string, seed: number): void {
+  if (!std.isMeshStandardMaterial) return;
+  const name = std.name || '';
+  const colors = CHARACTER_PALETTES[kind]?.[name];
+  if (colors && colors.length) {
+    const index = Math.abs(Math.floor(seed * 37.17)) % colors.length;
+    std.color.setHex(colors[index]);
+  }
+  if (MATERIAL_ROUGHNESS[name] !== undefined) std.roughness = MATERIAL_ROUGHNESS[name];
+  if (MATERIAL_METALNESS[name] !== undefined) std.metalness = MATERIAL_METALNESS[name];
+
+  if (kind === 'zombie' && name === 'skin') {
+    std.emissive.setHex(0x0b1708);
+    std.emissiveIntensity = 0.5;
+  } else if (kind === 'devil' && name === 'skin') {
+    std.emissive.setHex(0x2a0400);
+    std.emissiveIntensity = 0.7;
+  } else if (kind === 'devil' && name === 'horn') {
+    std.emissive.setHex(0x1a0900);
+    std.emissiveIntensity = 0.55;
+  } else if (kind === 'swat' && name === 'visor') {
+    std.emissive.setHex(0x06101e);
+    std.emissiveIntensity = 0.35;
+  }
+
+  // Flat facets read better on the blocky models, especially horns/cylinders.
+  std.flatShading = true;
+  std.needsUpdate = true;
+  addRimLight(std, RIM_COLOR[kind] ?? RIM_COLOR.default, RIM_STRENGTH[kind] ?? 0.18);
+}
 
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 const easeInOut = (t: number) => {
@@ -79,6 +155,7 @@ export class CharacterRig {
   private lastDt = 0;
   private seed: number;
   private style: RigStyle;
+  private kind: string;
 
   private cur = emptyPose();
   private tgt = emptyPose();
@@ -86,6 +163,7 @@ export class CharacterRig {
   constructor(model: THREE.Object3D, prefix: string, cfg: JointsConfig, seed = 0, style: RigStyle = 'humanoid') {
     this.seed = seed;
     this.style = style;
+    this.kind = prefix.replace(/_$/, '');
     this.root.add(this.body);
 
     // 1. Create every joint group, then wire up the hierarchy.
@@ -111,6 +189,7 @@ export class CharacterRig {
     model.updateMatrixWorld(true);
     const found: THREE.Mesh[] = [];
     model.traverse(obj => { if ((obj as THREE.Mesh).isMesh) found.push(obj as THREE.Mesh); });
+    let headMesh: THREE.Mesh | null = null;
 
     for (const mesh of found) {
       const suffix = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
@@ -140,15 +219,32 @@ export class CharacterRig {
         ? mesh.material.map(m => m.clone())
         : mesh.material.clone();
 
+      // Per-face colour variation gives the flat boxes readable facets.
+      const contrast = this.kind === 'devil' ? 0.2 : this.kind === 'zombie' ? 0.18 : 0.14;
+      const shaded = addFacetShading(mesh.geometry, { contrast, jitter: 0.022, tint: 0.02 });
+      if (shaded !== mesh.geometry) {
+        mesh.geometry.dispose();
+        mesh.geometry = shaded;
+      }
+      const hasVertexColors = Boolean(mesh.geometry.getAttribute('color'));
+
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         const std = m as THREE.MeshStandardMaterial;
-        if (std.emissive && !this.originalEmissive.has(m)) {
-          this.originalEmissive.set(m, std.emissive.clone());
+        styleCharacterMaterial(std, this.kind, this.seed);
+        if (std.isMeshStandardMaterial) {
+          std.vertexColors = hasVertexColors;
+          std.needsUpdate = true;
+          if (std.emissive && !this.originalEmissive.has(m)) {
+            this.originalEmissive.set(m, std.emissive.clone());
+          }
         }
       }
+      if (suffix === 'head') headMesh = mesh;
       joint.add(mesh);
     }
+
+    if (this.kind === 'zombie' || this.kind === 'devil') this.addFace(headMesh);
 
     // 3. Muzzle flash placeholder on the right hand.
     this.flash = new THREE.Mesh(
@@ -184,6 +280,44 @@ export class CharacterRig {
     shadow.position.y = 0.012;
     shadow.renderOrder = 1;
     this.root.add(shadow);
+  }
+
+  /**
+   * The forma heads are blank boxes. A tiny canvas decal adds glowing eyes and
+   * a mouth without adding more geometry per character.
+   */
+  private addFace(headMesh: THREE.Mesh | null): void {
+    if (!headMesh) return;
+    const head = this.joints.get('head');
+    if (!head) return;
+    headMesh.geometry.computeBoundingBox();
+    const bounds = headMesh.geometry.boundingBox;
+    if (!bounds) return;
+
+    const box = bounds.clone().translate(headMesh.position);
+    const width = box.max.x - box.min.x;
+    const height = box.max.y - box.min.y;
+    if (width <= 0 || height <= 0) return;
+
+    const isDevil = this.kind === 'devil';
+    const texture = getFaceTexture(isDevil ? 'devil' : 'zombie');
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * (isDevil ? 0.72 : 0.7), height * (isDevil ? 0.72 : 0.66)),
+      material,
+    );
+    face.position.set(
+      (box.min.x + box.max.x) / 2,
+      (box.min.y + box.max.y) / 2,
+      box.max.z + 0.006,
+    );
+    face.renderOrder = 2;
+    head.add(face);
   }
 
   get current(): CharState { return this.state; }

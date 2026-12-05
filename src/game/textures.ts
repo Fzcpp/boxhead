@@ -7,6 +7,9 @@ let blob: THREE.Texture | null = null;
 let backdrop: THREE.Texture | null = null;
 let scorch: THREE.Texture | null = null;
 let wallMark: THREE.Texture | null = null;
+let hazard: THREE.Texture | null = null;
+let zombieFace: THREE.Texture | null = null;
+let devilFace: THREE.Texture | null = null;
 
 function canvasTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => void): THREE.Texture {
   const canvas = document.createElement('canvas');
@@ -125,4 +128,155 @@ export function getBlobTexture(): THREE.Texture {
     });
   }
   return blob;
+}
+
+/** Yellow/black diagonal hazard wrap for explosive barrels. */
+export function getHazardTexture(): THREE.Texture {
+  if (!hazard) {
+    hazard = canvasTexture((ctx, s) => {
+      ctx.fillStyle = '#dda51f';
+      ctx.fillRect(0, 0, s, s);
+      ctx.save();
+      ctx.translate(s / 2, s / 2);
+      ctx.rotate(-Math.PI / 4);
+      for (let x = -s * 1.5; x < s * 1.5; x += 34) {
+        ctx.fillStyle = '#17130f';
+        ctx.fillRect(x, -s, 10, s * 2);
+      }
+      ctx.restore();
+      // Worn metal scratches, kept subtle so the band still reads at distance.
+      ctx.globalAlpha = 0.22;
+      ctx.strokeStyle = '#f8e6b0';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 9; i++) {
+        const y = 10 + (i * 15) % 108;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(s, y + 5);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    });
+    hazard.wrapS = hazard.wrapT = THREE.RepeatWrapping;
+    hazard.repeat.set(2, 1);
+    hazard.magFilter = THREE.NearestFilter;
+    hazard.minFilter = THREE.NearestFilter;
+  }
+  return hazard;
+}
+
+/**
+ * A small transparent face decal for the otherwise blank zombie/devil heads.
+ * Drawn in canvas space and applied to a plane just in front of the head box.
+ */
+export function getFaceTexture(kind: 'zombie' | 'devil'): THREE.Texture {
+  if (kind === 'zombie') {
+    if (!zombieFace) {
+      zombieFace = canvasTexture((ctx, s) => {
+        ctx.clearRect(0, 0, s, s);
+        // Sunken sockets.
+        ctx.fillStyle = 'rgba(18, 20, 12, 0.86)';
+        for (const x of [43, 85]) {
+          ctx.beginPath();
+          ctx.ellipse(x, 49, 12, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Sickly orange-red eyes.
+        ctx.save();
+        ctx.shadowColor = '#ff4b21';
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = '#ff6a32';
+        for (const x of [43, 85]) {
+          ctx.beginPath();
+          ctx.ellipse(x, 49, 5.5, 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        // Stitched mouth.
+        ctx.strokeStyle = 'rgba(24, 18, 12, 0.92)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(44, 79);
+        ctx.quadraticCurveTo(64, 86, 84, 78);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 5; i++) {
+          const x = 48 + i * 8;
+          ctx.beginPath();
+          ctx.moveTo(x, 76);
+          ctx.lineTo(x + 2, 87);
+          ctx.stroke();
+        }
+        // A rough scar across one brow.
+        ctx.strokeStyle = 'rgba(52, 70, 40, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(70, 26);
+        ctx.lineTo(78, 38);
+        ctx.stroke();
+      });
+      zombieFace.magFilter = THREE.NearestFilter;
+      zombieFace.minFilter = THREE.NearestFilter;
+    }
+    return zombieFace;
+  }
+
+  if (!devilFace) {
+    devilFace = canvasTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      // Angry brow shadow.
+      ctx.fillStyle = 'rgba(24, 3, 2, 0.65)';
+      ctx.beginPath();
+      ctx.moveTo(28, 34);
+      ctx.lineTo(62, 44);
+      ctx.lineTo(92, 32);
+      ctx.lineTo(96, 48);
+      ctx.lineTo(64, 58);
+      ctx.lineTo(28, 50);
+      ctx.closePath();
+      ctx.fill();
+      // Molten yellow eyes.
+      ctx.save();
+      ctx.shadowColor = '#ffb21e';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = '#ffd23e';
+      ctx.beginPath();
+      ctx.moveTo(34, 52);
+      ctx.lineTo(53, 48);
+      ctx.lineTo(47, 61);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(74, 48);
+      ctx.lineTo(93, 52);
+      ctx.lineTo(80, 61);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      // Jagged grin.
+      ctx.fillStyle = 'rgba(26, 4, 3, 0.94)';
+      ctx.beginPath();
+      ctx.moveTo(38, 80);
+      ctx.lineTo(52, 76);
+      ctx.lineTo(62, 84);
+      ctx.lineTo(72, 76);
+      ctx.lineTo(90, 81);
+      ctx.lineTo(82, 98);
+      ctx.lineTo(47, 98);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#d9c7a2';
+      for (const x of [48, 62, 76]) {
+        ctx.beginPath();
+        ctx.moveTo(x, 82);
+        ctx.lineTo(x + 6, 82);
+        ctx.lineTo(x + 3, 92);
+        ctx.closePath();
+        ctx.fill();
+      }
+    });
+    devilFace.magFilter = THREE.NearestFilter;
+    devilFace.minFilter = THREE.NearestFilter;
+  }
+  return devilFace;
 }

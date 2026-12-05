@@ -90,10 +90,12 @@ dt *= options.gameSpeed;
 
 ### 5.1 主场景
 
-- three.js `WebGLRenderer`，`PCFSoftShadowMap`，**每关只在首帧烘焙一次**墙影（2048），之后不再更新；角色/补给/油桶用圆形贴地阴影
+- three.js `WebGLRenderer`，`PCFSoftShadowMap`，**每关只在首帧烘焙一次**墙影（2048），之后不再更新；角色/补给/油桶/假墙用圆形贴地阴影
+- 动态物体（角色、油桶、假墙、补给）必须 `castShadow = false`：首帧烘焙后它们再消失/移动，静态阴影图不会自动更新，会留下残影
 - 主光方向光、冷色补光、半球天光，外加 `RoomEnvironment` 生成的 IBL 环境反射
 - 雾从 30 m 才开始，不再把整个房间闷住
 - 关卡 GLB 没有 UV；地面 / 墙面材质用 `onBeforeCompile` 按世界坐标注入颗粒与砖缝细节
+- 角色与油桶使用运行时 per-face 顶点色、flat shading 和轻量 Fresnel rim；僵尸/恶魔头部叠加程序化脸贴图，油桶叠加钢箍、阀门和程序化 hazard 条带（`renderDetail.ts` / `textures.ts`）
 - 关卡 GLB 的节点按材质烘焙 + 合并成 `floor` / `wall_merged` / `cap_merged` 三个网格（烘焙 Z 镜像后要反转三角形绕序），每帧只占 3 次绘制而不是 70+
 - 地面细分成 0.5m 网格，按到墙的距离烘焙顶点色做 AO；角色脚下用径向渐变 plane 做接触阴影，取代每帧的屏幕空间 AO
 - 对局画布固定为原作 4:3 逻辑画幅，窗口只做等比缩放并留黑边；相机 aspect 不随窗口变化，鼠标瞄准与 HUD 坐标都按画布矩形换算
@@ -103,8 +105,8 @@ dt *= options.gameSpeed;
 
 - `finalComposer` 用 `HalfFloatType` + 4× MSAA 的 HDR RenderTarget；链路上只有 `RenderPass` → 暗角 → `OutputPass`（ACES 色调映射 + sRGB）
 - 发光不用后期泛光：枪口、曳光、爆炸、命中火花挂加色 Sprite（`src/game/textures.ts` 程序化生成渐变贴图），`Game.setGlow()` 可整体开关
-- 没有屏幕空间 AO：AO 已烘焙进地面顶点色，角色接触阴影是贴地 plane
-- 阴影图在首帧烘焙后复用（`autoUpdate = false`）；角色不参与静态烘焙，改用贴地圆影
+- 没有屏幕空间 AO：AO 已烘焙进地面顶点色，角色/道具接触阴影是贴地 plane
+- 阴影图在首帧烘焙后复用（`autoUpdate = false`）；角色、油桶、假墙等动态物体不参与静态烘焙，改用贴地圆影，避免爆炸/拾取后残留阴影
 - `gameDemo.ts` 每 1.2 s 检查一次帧耗时与每帧工作耗时，达不到目标帧率时按档位降低分辨率 / 关闭发光；若降档后帧时间没有改善，判定为显示器锁帧并恢复满画质，避免误降
 
 ### 5.3 地面血迹 RenderTarget

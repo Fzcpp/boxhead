@@ -40,6 +40,8 @@
 - 僵尸步态是 `RigStyle = 'zombie'`：双手固定前伸、不摆臂；玩家/恶魔保持 `humanoid` 摆臂。
 - 血迹是单个房间级 RenderTarget + 地面 overlay + `InstancedMesh` 批量 stamp；`flushBlood()` 在 `Game.update` 每帧最多执行一次。不要改回每血斑一个 Mesh 或 450 个上限。
 - Bloom 是选择性的：只有 layer 1 的曳光/枪口火焰/爆炸发光；墙、地面、角色保持 layer 0。
+- 阴影只在首帧烘焙一次（`renderer.shadowMap.autoUpdate = false`）。任何会在对局中消失或移动的动态物体（油桶、假墙、补给、角色）都必须 `castShadow = false`，用 `addBlob` 的贴地阴影；否则炸掉/拾取后会留下烘焙残影。
+- 角色/油桶的 facet 顶点色、flat shading、Fresnel rim 在 `src/game/renderDetail.ts`；僵尸/恶魔脸贴图和油桶 hazard 条带在 `src/game/textures.ts`。`demo/game-demo.js` 是生成产物，不要手改。
 - 移动只用 A* + 圆/AABB 碰撞 + 质量分离；不要重新引入 RVO。
 
 ## 资产生成
