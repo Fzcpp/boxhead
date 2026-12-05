@@ -17,9 +17,9 @@
 
 ## 部署 / CI
 
-- `.github/workflows/deploy.yml`：push `main` 触发 `npm ci` → `npm run build` → `npm run stage` → `actions/deploy-pages`。
-- `npm run stage` 把运行时文件复制到 `site/` 并校验完整性；本地也能跑，产物和线上一致，约 1.4 MB（three.js 已打进 bundle）。
-- 仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**；站点地址 `https://<用户>.github.io/<仓库>/`。
+- 本目录是 `lowpoly-game` 的子项目，由总站根目录的 `.github/workflows/deploy.yml` 统一构建：进入 `games/boxhead` 执行 `npm ci` → `npm run build` → `npm run stage`，再把 `site/` 复制到总站 `site/games/boxhead/`。
+- `npm run stage` 把运行时文件复制到 `site/` 并校验完整性；本地也能跑，产物和线上一致，约 1.6 MB（three.js 已打进 bundle）。
+- 线上入口是总站 `https://<用户>.github.io/lowpoly-game/`；游戏本身在 `/lowpoly-game/games/boxhead/game.html`。独立部署时可参考总站规范，但不要覆盖总站 Pages。
 - `site/` 和研发资料都在 `.gitignore` 里，不进仓库。
 
 ## 入口与接线

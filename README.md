@@ -2,18 +2,20 @@
 
 用 **three.js + TypeScript** 复刻 Boxhead 2Play 的玩法，并用原创 3D 模型替换原作的 2D 部件。目标是把原作 SWF 里的规则、数值和反馈尽量搬到 3D 场景中，而不是做成一个只有相似外观的射击游戏。
 
+> 本目录是 [LOWPOLY 游戏厅](https://fzcpp.github.io/lowpoly-game/) 的子项目，也可以独立运行。
+
 > 非官方、非商业的学习项目。Boxhead 2Play 原作版权归原作者所有；原作 SWF、反编译输出与提取素材仅作为研究参考随仓库保存，不用于游戏运行时。Ruffle/JRE/FFDec 不包含。
 
-当前打包版本：`demo/game-demo.js?v=76`。
+当前打包版本：`demo/game-demo.js?v=77`。
 
 ## 快速开始
 
 ### 环境
 
-- Node.js 18+（只用于 `npx esbuild` 打包）
+- Node.js 18+（只用于 esbuild 打包）
 - Python 3（本地静态服务器）
 - 现代浏览器（Chrome / Edge / Firefox）
-- 首次运行需要联网：`game.html` 的 import map 从 unpkg 加载 three.js 0.160
+- 运行时完全离线；首次构建前 `npm install` 下载 esbuild 与 three.js 0.160
 
 ### 启动
 
@@ -40,7 +42,8 @@ python -m http.server 8765 --bind 127.0.0.1
 ### 修改源码后重新打包
 
 ```powershell
-npx -y esbuild src/demo/gameDemo.ts --bundle --format=esm --external:three --external:three/addons/* --outfile=demo/game-demo.js
+npm install   # 首次
+npm run build
 ```
 
 或双击 `build-game.bat`。改完 JS 后请同步修改 `game.html` 里的 `demo/game-demo.js?v=NN`，否则浏览器可能继续用缓存。改了 `ui/` 下的文件，同样要 bump `game.html` 里对应的 `?v=`。
