@@ -18,5 +18,6 @@
   "order": 10,
   "players": "1–2 人",
   "genre": "俯视角射击",
-  "repo": "https://github.com/Fzcpp/boxhead"
+  "repo": "https://github.com/Fzcpp/boxhead",
+  "": "https://fzcpp.github.io/lowpoly-game/lowpoly.schema.json"
 }
