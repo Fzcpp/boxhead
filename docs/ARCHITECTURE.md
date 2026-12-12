@@ -45,7 +45,7 @@ src/game/Game.ts
 - 原作 1 格 = 32 px；复刻中 1 格 = **0.32 m**
 - 场景位置换算：`SCALE = 100`（100 px = 1 m）
 - 关卡 JSON 的像素坐标通过 `px / SCALE - 房间宽/2` 变成以房间中心为原点的米坐标
-- **Z 轴约定**：碰撞盒、出生点、血迹都用 `level.y / 100 - roomH / 2`；forma 导出会把 authoring +Y 变成 glTF **-Z**，所以 `Game.build()` 加载关卡 GLB 后设 `scene.scale.z = -1` 把渲染墙体翻回同一坐标系（生成脚本里不要再翻转 `cy`）
+- **Z 轴约定**：碰撞盒、出生点、血迹都用 `level.y / 100 - roomH / 2`；Sculta 导出会把 authoring +Y 变成 glTF **-Z**，所以 `Game.build()` 加载关卡 GLB 后设 `scene.scale.z = -1` 把渲染墙体翻回同一坐标系（生成脚本里不要再翻转 `cy`）
 - 假墙是用旋转的薄板渲染的（1.0 × 0.18），碰撞 AABB 按 `halfX = |cosθ|·0.5 + |sinθ|·0.09`、`halfZ = |sinθ|·0.5 + |cosθ|·0.09` 包住这块旋转矩形
 - 角色视觉缩放：`CHARACTER_SCALE = 0.28`
 - 碰撞半径使用原作格数：

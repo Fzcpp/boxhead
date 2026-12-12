@@ -46,8 +46,8 @@
 
 ## 资产生成
 
-- 建模优先用 forma：角色、关卡、道具的新建或改型都先改 `assets/models/src/*.forma`（关卡由 `tools/gen_level_models.py` 生成 `.forma`），再用 `forma` 导出 GLB；不要在 `src/` 里手搭模型，也不要用 three.js 基础几何体临时替代。
-- 模型：`python assets/scripts/build_manifest.py`，然后 `python assets/scripts/build_models.py`（需要全局 `forma` 命令，Windows 用 `forma.cmd`）。生成的预览 PNG 被 `assets/.gitignore` 忽略。
+- 建模优先用 sculta：角色、关卡、道具的新建或改型都先改 `assets/models/src/*.forma`（关卡由 `tools/gen_level_models.py` 生成 `.forma`），再用 `sculta` 导出 GLB；不要在 `src/` 里手搭模型，也不要用 three.js 基础几何体临时替代。
+- 模型：`python assets/scripts/build_manifest.py`，然后 `python assets/scripts/build_models.py`（需要全局 `sculta` 命令，Windows 用 `sculta.cmd`）。生成的预览 PNG 被 `assets/.gitignore` 忽略。
 - UI 图：`python tools/build_ui_assets.py`（立绘、地图缩略图）；血迹：`python tools/build_blood_textures.py`。
 - 关卡 JSON 驱动 `tools/gen_level_models.py`；原始设计图/精灵在已提交的 `decompiled/` 和 `assets/reference/`。
 

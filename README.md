@@ -98,7 +98,7 @@ ui/
 assets/
   levels/               18 关 JSON
   models/generated/     角色、关卡 GLB 与预览图
-  models/src/           forma 模型源文件
+  models/src/           Sculta 模型源文件
   portraits/            角色立绘（HUD 头像、大厅兜底）
   level-thumbs/         地图缩略图
   blood/                原创血迹贴图

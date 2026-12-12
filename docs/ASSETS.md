@@ -20,7 +20,7 @@ assets/
       level_*_scene.glb        18 个关卡场景
       *.png                    模型/关卡预览
     src/
-      *.forma                  forma 模型源文件
+      *.forma                  Sculta 模型源文件
     joints.json                关节位置与部件映射
   portraits/                   开始界面角色立绘（PNG）
   level-thumbs/                开始界面地图缩略图（PNG）
@@ -32,14 +32,14 @@ assets/
     *.mp3                      26 个原作音效采样（文件名保留原 SWF 资源 ID）
   scripts/
     build_manifest.py          扫描资产并生成清单
-    build_models.py            批量调用 forma 生成 GLB
+    build_models.py            批量调用 sculta 生成 GLB
 ```
 
 ## 资产是怎么生成的
 
 ### 角色与关卡模型
 
-模型不是从 SWF 导出的，而是用本机 `forma-3d` 生成的方块人/场景：
+模型不是从 SWF 导出的，而是用本机 `sculta-3d` 生成的方块人/场景：
 
 - 角色：`zombie / swat / gijoe / devil / bond / bambo`
 - 关节定义：`assets/models/joints.json`
@@ -50,7 +50,7 @@ python assets/scripts/build_manifest.py
 python assets/scripts/build_models.py
 ```
 
-关卡场景由 `tools/gen_level_models.py` 根据 `assets/levels/*.json` 生成 `.forma` 脚本，再经 forma 转成 `level_*_scene.glb`。
+关卡场景由 `tools/gen_level_models.py` 根据 `assets/levels/*.json` 生成 `.forma` 脚本，再经 sculta 转成 `level_*_scene.glb`。
 
 ### 开始界面 UI 图
 

@@ -1,6 +1,6 @@
-"""Generate one forma scene script per extracted level.
+"""Generate one Sculta scene script per extracted level.
 
-Note: the forma -> glTF export maps authoring +Y to glTF -Z. `Game.build()`
+Note: the Sculta -> glTF export maps authoring +Y to glTF -Z. `Game.build()`
 compensates with `scene.scale.z = -1` when loading these GLBs; do not also
 negate `cy` here or the walls will be mirrored back out of alignment.
 """
@@ -56,4 +56,4 @@ for p in sorted(LEVELS.glob('single_*.json')):
         existing.add(sid)
 
 OVR.write_text(json.dumps(overrides, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-print(f'generated {len(list(LEVELS.glob("single_*.json")))} level forma scripts')
+print(f'generated {len(list(LEVELS.glob("single_*.json")))} level Sculta scripts')
