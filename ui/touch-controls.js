@@ -64,13 +64,19 @@
     try { Object.defineProperty(ev, key, { value: value, configurable: true }); }
     catch (e) { try { ev[key] = value; } catch (e2) { /* 只读字段已由构造器写入 */ } }
   }
+  // 双路派发：微信版游戏监听在 shim window（注入形参），网页版在真 window，
+  // 两套存储不一致时只派一路会静默丢失（实测网页版 sameWindow=false）。
+  function dispatchBoth(ev) {
+    window.dispatchEvent(ev);
+    try { if (globalThis !== window) globalThis.dispatchEvent(ev); } catch (e) { /* 全局不可达时 shim 一路已足够 */ }
+  }
   function sendKey(type, code) {
     var ev = null;
     try { ev = new KeyboardEvent(type, { code: code, bubbles: true, cancelable: true }); }
     catch (e) { ev = plainEvent(type, {}); }
     forceField(ev, "code", code);
     forceField(ev, "key", code);
-    window.dispatchEvent(ev);
+    dispatchBoth(ev);
   }
   function sendMouse(type, x, y) {
     var ev = null;
@@ -79,7 +85,7 @@
     forceField(ev, "clientX", x);
     forceField(ev, "clientY", y);
     forceField(ev, "button", 0);
-    window.dispatchEvent(ev);
+    dispatchBoth(ev);
   }
 
   // ---- 移动：摇杆向量 → 按住/松开 WASD ----
@@ -253,4 +259,17 @@
 
   // 失焦兜底：松开所有键与开火，避免摇杆按住时切后台留下粘滞按键
   window.addEventListener("blur", function () { clearMoveKeys(); setFire(false); });
+
+  // 结算页（#results）打开时隐藏触控层：它的按钮在屏幕底部中央，会被开火键挡住
+  var resultsEl = null;
+  function syncTouchVisibility() {
+    try {
+      resultsEl = resultsEl || document.querySelector("#results");
+      var resultsOpen = !!(resultsEl && !resultsEl.hidden);
+      root.style.display = resultsOpen ? "none" : "";
+      if (resultsOpen) { clearMoveKeys(); setFire(false); }
+    } catch (e) { /* 查询不可用时保持 CSS 默认显隐 */ }
+  }
+  syncTouchVisibility();
+  setInterval(syncTouchVisibility, 800);
 })();
