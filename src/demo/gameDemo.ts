@@ -51,7 +51,9 @@ const CAM_DISTANCE = Math.hypot(CAM_OFFSET_Y, CAM_OFFSET_Z);
 // how much of the room the player can see. Menus still fill the whole window.
 const GAME_ASPECT = 4 / 3;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// 显式传 canvas：共享 three 模块顶层作用域里的裸 document 没有 createElementNS
+// （微信 realm 全局是 wx-globals 文档），three 自建画布会崩；用本作用域文档建 canvas 与站点 bundle 行为一致。
+const renderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, powerPreference: 'high-performance' });
 renderer.domElement.id = 'stage';
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * (readSettings().renderScale ?? 1));
 renderer.setSize(innerWidth, innerHeight);
